@@ -51,6 +51,7 @@
 | 月次分析 | `run_monthly_analysis.py` | [09 週次・月次分析](./detail_design/09-weekly-monthly-analysis-design.md) | 4章 | 現行 |
 | スクリーニング | `run_screening.py` | [01 スクリーニング](./detail_design/01-screening-design.md) | 4章 | 現行 |
 | 戦略レビュー | `run_strategy_review.py` | [12 戦略レビュー](./detail_design/12-strategy-review-design.md) | 4章 | 現行 |
+| F2スイング戦略（シグナル・ペーパー・バックテスト） | `run_swing_evening.py`・`run_swing_backtest.py`（未実装） | [20 F2スイング戦略](./detail_design/20-swing-f2-strategy-design.md)、[ADR-0009](./adr/0009-swing-strategy-separate-engine.md) | 4章 | 構想中 |
 | 取引ループ | `run_trading.py` | [03 取引ループ](./detail_design/03-trading-loop-design.md) | 4章 | 現行 |
 | トレンドチェック | `run_trend_check.py` | [08 日次分析](./detail_design/08-daily-analysis-design.md) | 4章 | 現行 |
 | VIX分析 | `run_vix_analysis.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
