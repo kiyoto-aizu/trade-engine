@@ -1,6 +1,6 @@
 # trade-engine コーディング規約・設計方針 第3版
 
-更新日: 2026-10-04
+更新日: 2026-12-14
 
 このドキュメントは、trade-engine でコードを書く／レビューする際に従うべきルールをまとめたものです。
 AIにコードを書かせる・レビューさせる際は、このファイルをコンテキストとして読み込ませてください。
@@ -19,6 +19,7 @@ trade-engine/
 │   │   └── midday_filtering_usecase.py # 昼のYahoo分足推定フィルタ(450/900円帯)
 │   ├── config/                     # config.py, task_schedule.py
 │   ├── domain/                     # enums, models, rules, ATR/市場分析, minute_turnover_estimation(分足の売買代金推定)
+│   │   └── swing/                  # F2スイング戦略の判定ロジック（ADR-0009。標準ライブラリのみ・I/Oなし）
 │   ├── entrypoints/                # 現行CLI群（下記参照）
 │   ├── executor/
 │   ├── filter_dynamic/
@@ -54,10 +55,12 @@ run_weekly_analysis.py            update_daily_bar_cache.py
 ```
 
 ### 1.1 各層の責務と依存方向
-- **依存の向きは一方向**：`src.entrypoints → src.application → src.domain` / `src.application → src.infrastructure`。
+- **依存の向きは一方向**：`src.entrypoints → src.application → src.domain` / `src.application → src.infrastructure` / `src.infrastructure → src.domain`（型と純粋関数のみ。下記）。
 - `domain` は外部依存を持たず、ビジネスルールと判定ロジックだけを表現する。
 - `application` はユースケースの司令塔で、`domain` のロジックと `infrastructure` の入出力をつなぐ。
 - `infrastructure` は外部API・DB・通知・永続化の具体実装のみを担当し、ロジックは持たない。
+- `infrastructure` は `domain` の型（モデル）と純粋関数を使ってよい（`src.infrastructure → src.domain`）。判定の規則は `domain` にだけ置き、`infrastructure` で同じ規則を書き直さない。例: `infrastructure/calendar/japanese_calendar.py` は `domain.rules` の営業日判定を、`infrastructure/market_data/jquants_canonical_reader.py` は `domain.jquants_consumer_contract` を使う。F2スイングの模擬ブローカー（`SwingPaperOrderClient`、詳細設計20）も、約定の判定を `domain/swing` に委ねる。
+- `domain/swing`（F2スイング）は標準ライブラリと `domain/swing` 自身だけを import する。`swing` パッケージは旧方式（`trading_usecase` など）を import しない。`tests/test_swing_dependency_boundary.py` が AST で検査する。
 - `entrypoints` は起動時の「初期化」と「ユースケース呼び出し」だけを担当する。
 - `src/api/request_handler.py`はHTTP共通ハンドラで、`infrastructure/kabu`および`infrastructure/market_data`から利用する。`application` / `domain`から直接利用しない。ハンドラ自身は`config`にのみ依存する。将来、`infrastructure`配下へ移す案は選択肢として残す。
 
@@ -244,3 +247,4 @@ class EvaluateSymbolUseCase:
 - 第3版（2026-10-04）: テスト配置・coverageの現状値と将来方針を追記。
 - 第3版（2026-10-04追記）: entrypoint例外の移設方針・期限を確定し、ADR-0007 Phase 5/6と整合。
 - 第3版（2026-10-09追記）: 昼フィルタ(`run_midday_filtering.py` → `application/midday_filtering_usecase.py` → `domain/minute_turnover_estimation.py`)を追加。診断スクリプトと共有する推定ロジックはdomainへ移設し、Yahoo取得失敗の区別は`infrastructure/market_data/get_intraday_bars.py`の`fetch_yahoo_intraday_bars`が担う。
+- 第3版（2026-12-14追記）: 構成図に`domain/swing`（F2スイング、ADR-0009）を追加。1.1節に、infrastructureがdomainの型と純粋関数を使ってよいこと（判定の規則はdomainにだけ置く）と、swingパッケージの依存の境界を明記（Issue #76 PR-1）。
