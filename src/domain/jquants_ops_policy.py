@@ -42,8 +42,8 @@ def aggregate_exit_codes(codes) -> int:
 def daily_ready(result, today: date) -> bool:
     return (
         result.run_date == today and result.decision.value == "TARGET"
-        and {item.dataset for item in result.outcomes} == {"daily", "minute"}
-        and len(result.outcomes) == 2
+        and {item.dataset for item in result.outcomes} == {"daily"}
+        and len(result.outcomes) == 1
         and all(
             item.ran and item.status == "COMPLETE" and item.exit_code == 0
             and item.verdict == "Go" and not item.not_evaluated

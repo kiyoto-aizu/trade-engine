@@ -1,4 +1,4 @@
-"""日次更新ジョブ: 対象日の決定 → 日足 → 分足の取得 → 検証。docs/detail_design/18 §1・§2。
+"""日次更新ジョブ: 対象日の決定 → 日足の取得 → 検証。docs/detail_design/18 §1・§2。
 
 取得そのものは単日取込（ingest_jquants_single_day の usecase）へ委ね、
 ここでは対象日の計画と終了状態に応じた停止条件だけを扱う。他のデータ源へは切り替えない。
@@ -27,7 +27,7 @@ from src.infrastructure.market_data.jquants_backfill_state import (
     BackfillStateError,
 )
 
-DATASET_ORDER = ("daily", "minute")  # 日足 → 分足（同時に走らせない）
+DATASET_ORDER = ("daily",)
 _EXIT_SEVERITY = {0: 0, 2: 1, 1: 2, 3: 3}
 
 

@@ -45,7 +45,7 @@ def ready():
     return DailyJobResult(DAY, DailyDecision.TARGET, [
         DatasetOutcome(dataset, True, "COMPLETE", exit_code=0, verdict="Go",
                        not_evaluated=(), stop_scope="NONE")
-        for dataset in ("daily", "minute")
+        for dataset in ("daily",)
     ])
 
 
@@ -88,14 +88,81 @@ def test_order_single_lock_calendar_contract_and_no_refresh(tmp_path):
     job, state, calls = ops(tmp_path)
     result = job.run(NOW)
     stages = [call for call in calls if call[0] in ("CALENDAR", "DAILY", "BACKFILL")]
-    assert [call[0] for call in stages] == ["CALENDAR", "DAILY", "BACKFILL", "BACKFILL"]
+    assert [call[0] for call in stages] == ["CALENDAR", "DAILY", "BACKFILL"]
     assert stages[0][1] == (date(2021, 10, 30), DAY)
     assert stages[0][2] == {"refresh": False}
-    assert [call[1][0] for call in stages[2:]] == ["daily", "minute"]
+    assert [call[1][0] for call in stages[2:]] == ["daily"]
     assert result["exit_code"] == 0 and result["operational_go"] == "NOT_GRANTED"
     assert not (tmp_path / "state" / "backfill.lock").exists()
     assert (tmp_path / "metrics" / "ops" / "events.jsonl").exists()
     assert list((tmp_path / "metrics").glob("*/date=*/*.json")) == []
+
+
+@pytest.mark.parametrize("scheduled", [False, True])
+def test_auto_daily_and_recovery_only_touch_daily_and_preserve_minute(tmp_path, scheduled):
+    from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
+    from src.application.jquants_single_day_ingestion import JQuantsIngestionSummary
+
+    job, state, _ = ops(tmp_path)
+    old_day = DAY - timedelta(days=2)
+    minute_files = [tmp_path / "raw" / "minute", tmp_path / "canonical" / "minute"]
+    for path in minute_files:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"existing minute data")
+    state.mark_review("PERMISSION_403", "minute", old_day)
+    calls = []
+
+    class Calendar:
+        def categories(self, start, end):
+            return {
+                start + timedelta(days=offset): (
+                    1 if start + timedelta(days=offset) in (DAY, old_day) else 0
+                )
+                for offset in range((end - start).days + 1)
+            }
+
+    class Ingestion:
+        def run(self, *, dataset, date):
+            calls.append((dataset, date))
+            summary = JQuantsIngestionSummary(dataset, date, status="COMPLETE")
+            summary.execution_metrics = {"rate_limit_429_count": 0, "retry_count": 0}
+            return summary
+
+    class Ledger:
+        def state(self, dataset, target_date):
+            assert dataset == "daily"
+            return "FAILED" if target_date == old_day else None
+
+    ingestion = Ingestion()
+    job.daily_factory = lambda: JQuantsDailyJob(
+        Calendar(), lambda: ingestion,
+        verify=lambda summary: SimpleNamespace(verdict="Go", reasons=(), not_evaluated=()),
+        guard=JQuantsExecutionGuard(state),
+    )
+    job.backfill_factory = lambda: JQuantsBackfillUseCase(
+        JQuantsBackfillPlanner(Calendar(), Ledger()), ingestion, state,
+        raw_directory=tmp_path / "raw",
+        canonical_directory=tmp_path / "canonical", today_provider=lambda: DAY,
+        volume_probe=lambda path: (500 * 1000**3, 1),
+    )
+
+    result = job.run(NOW, scheduled=scheduled)
+
+    assert result["exit_code"] == 0
+    assert calls == [("daily", DAY.isoformat()), ("daily", old_day.isoformat())]
+    assert state.review_dates("minute") == {old_day}
+    assert all(path.read_bytes() == b"existing minute data" for path in minute_files)
+    assert not any(event["dataset"] == "minute" for event in result["events"])
+
+
+def test_readiness_rejects_missing_duplicate_or_unexpected_dataset():
+    daily = ready()
+    assert daily_ready(daily, DAY)
+    assert not daily_ready(replace(daily, outcomes=[]), DAY)
+    assert not daily_ready(replace(daily, outcomes=daily.outcomes * 2), DAY)
+    minute = replace(daily.outcomes[0], dataset="minute")
+    assert not daily_ready(replace(daily, outcomes=[minute]), DAY)
+    assert not daily_ready(replace(daily, outcomes=daily.outcomes + [minute]), DAY)
 
 
 def test_summary_includes_statuses_processed_counts_and_budget(tmp_path):
@@ -103,14 +170,10 @@ def test_summary_includes_statuses_processed_counts_and_budget(tmp_path):
     job, _, _ = ops(tmp_path, summary_notifier=lambda summary: summaries.append(summary) or True)
 
     def run_backfill(dataset, *args, **kwargs):
-        if dataset == "daily":
-            return BackfillResult(
-                dataset, BackfillOutcome.COMPLETED,
-                processed=[DAY - timedelta(days=2), DAY - timedelta(days=1)],
-            )
+        assert dataset == "daily"
         return BackfillResult(
             dataset, BackfillOutcome.BUDGET_EXHAUSTED,
-            processed=[DAY - timedelta(days=3), DAY - timedelta(days=2), DAY - timedelta(days=1)],
+            processed=[DAY - timedelta(days=2), DAY - timedelta(days=1)],
         )
 
     job.backfill_factory = lambda: SimpleNamespace(run_locked=run_backfill)
@@ -124,11 +187,11 @@ def test_summary_includes_statuses_processed_counts_and_budget(tmp_path):
     assert summary.overall_status == "BUDGET_EXHAUSTED"
     assert summary.calendar_status == "COMPLETE"
     assert summary.daily_daily_status == "COMPLETE"
-    assert summary.daily_minute_status == "COMPLETE"
-    assert summary.backfill_daily_status == "COMPLETED"
-    assert summary.backfill_minute_status == "BUDGET_EXHAUSTED"
+    assert summary.daily_minute_status == "NOT_RUN"
+    assert summary.backfill_daily_status == "BUDGET_EXHAUSTED"
+    assert summary.backfill_minute_status == "NOT_RUN"
     assert summary.backfill_daily_processed == 2
-    assert summary.backfill_minute_processed == 3
+    assert summary.backfill_minute_processed == 0
     assert summary.budget_exhausted is True
 
 
@@ -213,7 +276,7 @@ def test_backfill_flag_summary_reports_blocked_and_skipped_datasets(tmp_path):
     assert result["exit_code"] == 2
     assert len(summaries) == 1
     assert summaries[0].backfill_daily_status == "BLOCKED_BY_FLAG"
-    assert summaries[0].backfill_minute_status == "SKIPPED"
+    assert summaries[0].backfill_minute_status == "NOT_RUN"
 
 
 def test_ops_event_day_is_jst_execution_day_and_target_is_separate(tmp_path):

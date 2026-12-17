@@ -129,16 +129,16 @@ def test_not_published_does_not_ingest():
     assert result.exit_code == 0
 
 
-def test_business_day_runs_daily_then_minute():
+def test_business_day_runs_daily_only():
     j, ingestion = job()
     result = run(j)
-    assert ingestion.calls == [("daily", "2026-10-30"), ("minute", "2026-10-30")]
+    assert ingestion.calls == [("daily", "2026-10-30")]
     assert result.exit_code == 0
 
 
 def test_verification_is_recorded_per_dataset():
     j, _ = job(verify=lambda summary: ("Go", ()))
-    assert [o.verdict for o in run(j).outcomes] == ["Go", "Go"]
+    assert [o.verdict for o in run(j).outcomes] == ["Go"]
 
 
 @pytest.mark.parametrize("category", ["AUTH_ERROR", "PERMISSION_OR_CONTRACT_ERROR"])
@@ -147,14 +147,14 @@ def test_401_403_halt_everything_and_hold_flag(category):
     result = run(j)
     assert [c[0] for c in ingestion.calls] == ["daily"]
     assert result.halt_flag_required and result.exit_code == 1
-    assert result.outcomes[1].ran is False
+    assert len(result.outcomes) == 1
 
 
 @pytest.mark.parametrize("category", ["CLIENT_REQUEST_ERROR", "QUALITY_ERROR"])
 def test_400_and_quality_failure_stop_only_that_job(category):
     j, ingestion = job({"daily": ("FAILED", category)})
     result = run(j)
-    assert [c[0] for c in ingestion.calls] == ["daily", "minute"]
+    assert [c[0] for c in ingestion.calls] == ["daily"]
     assert result.outcomes[0].stop_action is StopAction.STOP_JOB
     assert not result.halt_flag_required and result.exit_code == 1
 
@@ -162,7 +162,7 @@ def test_400_and_quality_failure_stop_only_that_job(category):
 def test_single_failure_is_recovery_target_and_continues():
     j, ingestion = job({"daily": ("FAILED", "SERVER_ERROR")}, counts={"daily": 1})
     result = run(j)
-    assert len(ingestion.calls) == 2
+    assert len(ingestion.calls) == 1
     assert result.outcomes[0].stop_action is StopAction.CONTINUE
 
 
@@ -175,26 +175,23 @@ def test_third_consecutive_failure_stops_the_rest_of_the_day():
     assert not result.halt_flag_required
 
 
-def test_429_abort_skips_minute_and_keeps_exit_code_3():
+def test_429_abort_keeps_exit_code_3():
     j, ingestion = job({"daily": ("FAILED", "RATE_LIMIT_ABORTED")})
     result = run(j)
     assert [c[0] for c in ingestion.calls] == ["daily"]
     assert result.outcomes[0].stop_action is StopAction.STOP_TODAY
-    assert result.outcomes[1].ran is False
+    assert len(result.outcomes) == 1
     assert result.exit_code == 3 and not result.halt_flag_required
 
 
-def test_unexpected_error_in_minute_keeps_daily_result():
+def test_unexpected_error_in_daily_is_reported():
     class Boom(Ingestion):
         def run(self, *, dataset, date):
-            if dataset == "minute":
-                raise ValueError("x")
-            return super().run(dataset=dataset, date=date)
+            raise ValueError("x")
 
     j = JQuantsDailyJob(Calendar({DAY: 1}), lambda: Boom({}), History(), guard=guard())
     result = run(j)
-    assert result.outcomes[0].status == "COMPLETE"
-    assert result.outcomes[1].error_category == "STORAGE_OR_FORMAT_ERROR"
+    assert result.outcomes[0].error_category == "STORAGE_OR_FORMAT_ERROR"
     assert result.exit_code == 1
 
 
@@ -209,13 +206,13 @@ def test_ingestion_is_not_built_on_holiday():
 def test_attention_continues_and_exits_2():
     j, ingestion = job({"daily": ("ATTENTION", None)})
     result = run(j)
-    assert len(ingestion.calls) == 2 and result.exit_code == 2
+    assert len(ingestion.calls) == 1 and result.exit_code == 2
 
 
 def test_lock_failure_is_skipped_and_recorded_without_counting_as_failure():
     j, ingestion = job({"daily": ("FAILED", "DATASET_ALREADY_RUNNING")})
     result = run(j)
-    assert len(ingestion.calls) == 2
+    assert len(ingestion.calls) == 1
     first = result.outcomes[0]
     assert first.stop_action is StopAction.SKIP_LOCKED and first.exit_code is None
     assert result.exit_code == 2

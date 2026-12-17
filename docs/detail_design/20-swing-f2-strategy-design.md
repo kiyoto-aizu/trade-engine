@@ -45,7 +45,7 @@
 
 | 時刻 | フェーズ・処理 | ペーパー | 本番（将来） |
 |---|---|---|---|
-| 17:00 | J-Quants 取込（既存 `trade-engine-jquants`）。カレンダー → 日足 → **規模区分マスタ（新規）** → 分足 | 実行 | 実行 |
+| 17:00 | J-Quants 取込（既存 `trade-engine-jquants`）。カレンダー → 日足 → **規模区分マスタ（新規・未実装）**。分足は自動取得しない（#79） | 実行 | 実行 |
 | 18:00（21:00まで15分ごとに再試行） | `EVENING`: 前段で既存注文の約定を反映する（ペーパーは t の約定を模擬、本番は突き合わせ）。後段でシグナルを生成し、t+1 の発注を前夜に出す（10.1 の U3）。前夜に出すのは、t+1 の買付（寄指）、t+1 が D10 以降になる保有の決済注文、欠落している利確指値 | 実行 | 実行 |
 | 08:30 | `PRE_OPEN`: 事前確認、口座・注文の突き合わせ、前夜に出せなかった注文の発注（買付は 08:55 まで）、緊急停止時の未約定の買付の取消 | 夜に模擬 | 実行 |
 | 09:05〜11:35（5分ごと） | `AFTER_OPEN`: 買付の約定確認 → 利確指値の発注 | 夜に模擬 | 実行 |
@@ -251,7 +251,7 @@ stateDiagram-v2
     - 上場初日の銘柄は、C3（履歴60本以上）で候補から外れる。売買停止の直後の銘柄は、分割の見落としを検出できない残りのリスクとして 10.2 節に記録する。
   - 異常として外した銘柄が、母集団 U(t) の1%を超えた日は、データ全体の異常とみなして `NO_TRADE` にする。件数はシグナル記録に残す。
 - **研究互換モード**: 研究と同じく、提供値 `AdjC` を使う（研究データは一括取得で、ほぼ整合していた）。
-- **規模区分マスタの取込（新規）**: 既存の取込（詳細設計 16・17）に dataset `master` を追加する。エンドポイントは `equities/master`、パラメータは `date`。canonical の列は `Code, Date, ScaleCat, Mkt, ProdCat, S17, S33, Mrgn`。会社名は raw にだけ残す。日足の後、分足の前に取り込む。初回は Light プランで取得できる 2021-11-22 以降をバックフィルする。
+- **規模区分マスタの取込（新規）**: 既存の取込（詳細設計 16・17）に dataset `master` を追加する。エンドポイントは `equities/master`、パラメータは `date`。canonical の列は `Code, Date, ScaleCat, Mkt, ProdCat, S17, S33, Mrgn`。会社名は raw にだけ残す。日足の後に取り込む。初回は Light プランで取得できる 2021-11-22 以降をバックフィルする。
 
 ### 5.2 母集団と市場全体の比率
 
@@ -744,7 +744,7 @@ kabu の注文には、発注側が指定できる注文IDがない。そこで�
 | ファイル | 追加内容 |
 |---|---|
 | `src/application/jquants_single_day_ingestion.py`・`src/infrastructure/market_data/jquants_canonical_store.py` | dataset `master`（エンドポイントの対応表、canonical schema、品質検査） |
-| `src/application/jquants_daily_job.py`・`jquants_ops_orchestration.py` | 実行順を 日足 → マスタ → 分足 にする |
+| `src/application/jquants_daily_job.py`・`jquants_ops_orchestration.py` | 実行順を 日足 → マスタ にする（マスタは未実装、分足は #79 で自動対象外） |
 | `src/infrastructure/execution_lock.py` | `swing_workflow_lock(strategy_id)` |
 | `src/config/config.py` | 8 章の `SWING_*` 設定 |
 | `scripts/tasks/register_swing_evening_task.ps1`・`run_swing_evening.ps1` | スケジュールタスク（無効状態で登録） |
