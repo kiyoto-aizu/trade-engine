@@ -103,14 +103,14 @@ def test_listing_day_is_not_checked_and_is_counted():
     assert series.anomaly is None
     assert series.skipped_limit_checks == 1
 
-
-def test_day_after_suspension_is_not_checked_and_is_counted():
+def test_day_after_suspension_uses_last_valid_close_and_detects_jump():
     bars = make_bars(STOCK, DAYS, ["100", "100", None, "40", "40", "40"])
 
     series = calculate_adjusted_closes(STOCK, bars, DAYS, T)
 
-    assert series.anomaly is None
-    assert series.skipped_limit_checks == 1
+    assert series.anomaly is not None
+    assert series.anomaly.kind is AdjustmentAnomalyKind.UNEXPLAINED_PRICE_JUMP
+    assert series.anomaly.date == DAYS[3]
 
 
 def test_signal_date_must_be_a_business_day_in_the_window():

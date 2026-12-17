@@ -94,3 +94,10 @@ def round_down_to_tick(price: Decimal | Fraction, group: TickGroup) -> Decimal:
     value = _to_positive_fraction(price)
     tick = get_tick_size(value, group)
     return tick * math.floor(value / Fraction(tick))
+
+
+def is_on_tick(price: Decimal | Fraction, group: TickGroup) -> bool:
+    """price が、最小の有効価格を含む呼値グリッド上にあるか。"""
+    value = _to_positive_fraction(price)
+    tick = get_tick_size(value, group)
+    return Fraction(value) % Fraction(tick) == 0

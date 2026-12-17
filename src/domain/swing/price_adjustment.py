@@ -50,10 +50,14 @@ def _valid_close(bar: DailyBar | None) -> Decimal | None:
 def _find_anomaly(
     code: str, days: tuple[date, ...], by_date: dict[date, DailyBar]
 ) -> tuple[AdjustmentAnomaly | None, int]:
-    """AdjFactor の欠けと、調整係数のない値幅超えの変化を探す。前営業日の終値がない日は値幅検査をしない。"""
+    """AdjFactor の欠けと、調整係数のない値幅超えの変化を探す。
+
+    基準となる直前の有効な終値がある場合は、その終値を使う。売買のない日が続いても基準を失わず、
+    基準がまったく存在しない上場初日だけ検査を飛ばす。
+    """
     skipped = 0
-    previous_close: Decimal | None = None
-    for index, day in enumerate(days):
+    last_valid_close: Decimal | None = None
+    for day in days:
         bar = by_date.get(day)
         close = _valid_close(bar)
         factor = bar.adj_factor if bar is not None else None
@@ -61,15 +65,15 @@ def _find_anomaly(
             return AdjustmentAnomaly(code, day, AdjustmentAnomalyKind.ADJ_FACTOR_MISSING), skipped
         if close is not None and factor is None:
             return AdjustmentAnomaly(code, day, AdjustmentAnomalyKind.ADJ_FACTOR_MISSING), skipped
-        if index > 0 and close is not None:
-            if previous_close is None:
+        if close is not None:
+            if last_valid_close is None:
                 skipped += 1
             elif factor == 1:
                 with localcontext(EXACT_DECIMAL_CONTEXT):
-                    change = abs(close - previous_close)
-                if change > calculate_limit_width(previous_close):
+                    change = abs(close - last_valid_close)
+                if change > calculate_limit_width(last_valid_close):
                     return AdjustmentAnomaly(code, day, AdjustmentAnomalyKind.UNEXPLAINED_PRICE_JUMP), skipped
-        previous_close = close
+            last_valid_close = close
     return None, skipped
 
 

@@ -300,7 +300,7 @@ def test_skipped_limit_checks_are_reported():
     bars = market()
     bars[CAND] = bars[CAND][-60:]
 
-    assert decide(bars, PRODUCTION).skipped_limit_checks == 1
+    assert decide(bars, PRODUCTION).skipped_limit_checks == len(bars)
 
 
 # --- 優先順位 ---------------------------------------------------------------

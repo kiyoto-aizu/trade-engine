@@ -12,6 +12,7 @@ from decimal import Decimal, localcontext
 from fractions import Fraction
 
 from src.domain.swing.models import (
+    F2_PARAMS_V1,
     EXACT_DECIMAL_CONTEXT,
     Candidate,
     EntryPlan,
@@ -25,7 +26,7 @@ from src.domain.swing.models import (
     SizingContext,
 )
 from src.domain.swing.price_limit import calculate_upper_limit
-from src.domain.swing.tick_size import TickGroup, round_down_to_tick
+from src.domain.swing.tick_size import TickGroup, is_on_tick, round_down_to_tick
 
 
 def calculate_equity(ledger_cash: Decimal, positions: Sequence[PositionValuation]) -> Decimal:
@@ -111,6 +112,10 @@ def to_entry_requests(candidates: Sequence[Candidate]) -> tuple[EntryRequest, ..
 
 def plan_entries(requests: Sequence[EntryRequest], context: SizingContext) -> EntryPlanResult:
     """優先順位の順に、空き枠の数まで寄指の買付を計画する。見送った候補は枠を使わず、次の候補へ進む。"""
+    if context.lot_size != F2_PARAMS_V1.lot_size:
+        raise ValueError(
+            f"lot size mismatch: context={context.lot_size}, params={F2_PARAMS_V1.lot_size}"
+        )
     equity = calculate_equity(context.ledger_cash, context.positions)
     available = calculate_available_cash(context.ledger_cash, context.pending_buys)
     held_codes = {position.code for position in context.positions} | {buy.code for buy in context.pending_buys}
@@ -128,6 +133,8 @@ def plan_entries(requests: Sequence[EntryRequest], context: SizingContext) -> En
             reason = ReasonCode.EXCLUDED_HOLDING
         elif len(plans) >= capacity:
             reason = ReasonCode.SLOT_FULL
+        elif request.close <= 0:
+            reason = ReasonCode.LIMIT_VIOLATION
         if reason is not None:
             skips.append(EntrySkip(request.code, reason))
             continue
@@ -137,13 +144,30 @@ def plan_entries(requests: Sequence[EntryRequest], context: SizingContext) -> En
         )
         quantity = calculate_lot_quantity(budget, request.close, context.lot_size)
         if quantity < context.lot_size:
-            skips.append(EntrySkip(request.code, ReasonCode.SIZE_BELOW_LOT))
+            skips.append(
+                EntrySkip(
+                    request.code,
+                    ReasonCode.SIZE_BELOW_LOT,
+                    budget=Decimal(budget.numerator) / Decimal(budget.denominator),
+                    available_cash=available,
+                )
+            )
             continue
         upper_limit = request.upper_limit
         if upper_limit is None:
             upper_limit = calculate_upper_limit(request.close, request.tick_group)
+        if (
+            upper_limit <= 0
+            or upper_limit < request.close
+            or not is_on_tick(upper_limit, request.tick_group)
+        ):
+            skips.append(EntrySkip(request.code, ReasonCode.LIMIT_VIOLATION))
+            continue
         limit_price = calculate_entry_limit_price(budget, quantity, request.tick_group, upper_limit)
         cost = calculate_order_cost(quantity, limit_price, context.fee_rate)
+        if limit_price <= 0 or cost <= 0:
+            skips.append(EntrySkip(request.code, ReasonCode.LIMIT_VIOLATION))
+            continue
         if context.account_buying_power is not None and not is_within_account_buying_power(
             context.account_buying_power, unknown_costs, [plan.reserved_cost for plan in plans], cost
         ):

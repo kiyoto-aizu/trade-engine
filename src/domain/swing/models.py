@@ -311,6 +311,8 @@ class EntryPlan:
 class EntrySkip:
     code: str
     reason: ReasonCode
+    budget: Decimal | None = None
+    available_cash: Decimal | None = None
 
 
 @dataclass(frozen=True)

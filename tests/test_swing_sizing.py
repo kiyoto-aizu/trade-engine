@@ -142,6 +142,29 @@ def test_limit_price_rejects_non_positive_quantity():
         calculate_entry_limit_price(Fraction(100000), 0, STANDARD, D("1300"))
 
 
+@pytest.mark.parametrize(
+    "upper_limit",
+    ["0", "-1", "900", "900.33", "1000.3"],
+)
+def test_invalid_upper_limit_is_skipped(upper_limit):
+    result = plan_entries([request("X0010", "1000", TOPIX500, upper=upper_limit)], context())
+
+    assert planned(result) == []
+    assert skipped(result) == [("X0010", ReasonCode.LIMIT_VIOLATION)]
+
+
+def test_negative_close_is_skipped_as_limit_violation():
+    result = plan_entries([request("X0010", "-100")], context())
+
+    assert planned(result) == []
+    assert skipped(result) == [("X0010", ReasonCode.LIMIT_VIOLATION)]
+
+
+def test_lot_size_mismatch_is_rejected():
+    with pytest.raises(ValueError):
+        plan_entries([request("X0010", "300")], context(lot_size=200))
+
+
 # --- 発注計画 ---------------------------------------------------------------
 
 
@@ -175,6 +198,18 @@ def test_size_below_lot_does_not_use_a_slot():
 
     assert skipped(result) == [("X0010", ReasonCode.SIZE_BELOW_LOT)]
     assert planned(result) == [("X0020", 200, D("500"))]
+
+
+def test_size_below_lot_skip_records_budget_and_available_cash():
+    result = plan_entries(
+        [request("X0010", "100000")],
+        context(ledger_cash=D("100"), remaining_new_entries=1),
+    )
+
+    assert len(result.skips) == 1
+    assert result.skips[0].reason is ReasonCode.SIZE_BELOW_LOT
+    assert result.skips[0].budget is not None
+    assert result.skips[0].available_cash == D("100")
 
 
 def test_slots_count_positions_working_and_unknown_buys():

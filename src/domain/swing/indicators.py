@@ -7,8 +7,17 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from decimal import Decimal, localcontext
+from typing import overload
 
 from src.domain.swing.models import EXACT_DECIMAL_CONTEXT, BreadthResult, SignalMode, WindowSum
+
+
+@overload
+def _sum_in_order(values: Sequence[Decimal]) -> Decimal: ...
+
+
+@overload
+def _sum_in_order(values: Sequence[float]) -> float: ...
 
 
 def _sum_in_order(values: Sequence[Decimal] | Sequence[float]) -> Decimal | float:

@@ -185,6 +185,10 @@ def _evaluate_stock(
     )
     if not is_turnover_satisfied(turnover, params, mode):
         return None
+    if turnover is None:
+        return None
+    if scale_category is None:
+        return None
     if mode is SignalMode.PRODUCTION:
         ratio = Fraction(latest.adjusted_close) * sma.count / Fraction(sma.total)
         sort_key: object = ratio
