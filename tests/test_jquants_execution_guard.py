@@ -72,11 +72,12 @@ def test_manual_all_modes_block_before_store_creation(state, reason, mode, monke
 
 
 @pytest.mark.parametrize("mode", [[], ["--refresh"], ["--canonical-only"]])
+@pytest.mark.parametrize("dataset", ["daily", "minute"])
 def test_manual_backfill_flag_does_not_block_and_holds_global_lock(
-    state, mode, monkeypatch, capsys,
+    state, mode, dataset, monkeypatch, capsys,
 ):
     state.set_stop_flag("BACKFILL_FLAG", "PERMISSION_ERROR", DAY)
-    state.mark_review("PERMISSION_403", "daily", DAY)
+    state.mark_review("PERMISSION_403", dataset, DAY)
     calls = []
 
     def ingest(**kwargs):
@@ -84,20 +85,20 @@ def test_manual_backfill_flag_does_not_block_and_holds_global_lock(
             with state.global_lock():
                 state.clear_stop_flag()
         calls.append(kwargs)
-        return JQuantsIngestionSummary("daily", DAY.isoformat(), status="COMPLETE")
+        return JQuantsIngestionSummary(dataset, DAY.isoformat(), status="COMPLETE")
 
     monkeypatch.setattr(manual, "_ingestion", lambda measure: Mock(run=ingest))
-    assert manual.main(["--dataset", "daily", "--date", DAY.isoformat(), *mode]) == 0
+    assert manual.main(["--dataset", dataset, "--date", DAY.isoformat(), *mode]) == 0
     capsys.readouterr()
     assert calls == [{
-        "dataset": "daily", "date": DAY.isoformat(),
+        "dataset": dataset, "date": DAY.isoformat(),
         "refresh": "--refresh" in mode, "canonical_only": "--canonical-only" in mode,
     }]
     with state.global_lock():
         assert state.stop_flag()["scope"] == "BACKFILL_FLAG"
 
 
-def test_daily_backfill_history_does_not_block_and_one_lock_covers_both_datasets(state):
+def test_daily_backfill_history_does_not_block_and_lock_covers_daily(state):
     state.set_stop_flag("BACKFILL_FLAG", "DISK_FLOOR", DAY)
     state.record_today_stop("daily", DAY, "RATE_LIMITED")
     calls = []
@@ -110,7 +111,7 @@ def test_daily_backfill_history_does_not_block_and_one_lock_covers_both_datasets
         return JQuantsIngestionSummary(**kwargs, status="COMPLETE")
 
     result = make_job(state, lambda: Mock(run=ingest)).run(DAY, datetime.combine(DAY, time(18)))
-    assert result.exit_code == 0 and calls == ["daily", "minute"]
+    assert result.exit_code == 0 and calls == ["daily"]
     with state.global_lock():
         pass
 
@@ -127,10 +128,12 @@ def test_review_excludes_only_matching_dataset_date(state, kind, dataset):
 
     job = make_job(state, lambda: Mock(run=ingest))
     result = job.run(DAY, datetime.combine(DAY, time(18)))
-    assert result.exit_code == 2
-    assert calls == ["minute" if dataset == "daily" else "daily"]
-    excluded = next(o for o in result.outcomes if o.dataset == dataset)
-    assert not excluded.ran and excluded.reason == "REVIEW_EXCLUDED"
+    if dataset == "daily":
+        assert result.exit_code == 2 and calls == []
+        excluded = result.outcomes[0]
+        assert not excluded.ran and excluded.reason == "REVIEW_EXCLUDED"
+    else:
+        assert result.exit_code == 0 and calls == ["daily"]
     # An adjacent review date must not exclude the current date.
     other = date(2026, 10, 29)
     other_state = state.load()
@@ -138,7 +141,7 @@ def test_review_excludes_only_matching_dataset_date(state, kind, dataset):
     state.save(other_state)
     calls.clear()
     assert job.run(DAY, datetime.combine(DAY, time(18))).exit_code == 0
-    assert calls == ["daily", "minute"]
+    assert calls == ["daily"]
 
 
 def test_both_reviewed_dates_are_reported_not_success(state):

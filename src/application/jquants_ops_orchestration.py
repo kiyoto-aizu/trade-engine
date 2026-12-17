@@ -191,32 +191,24 @@ class JQuantsOpsOrchestration:
         if flag is not None:
             self.event("BACKFILL", now, 2, "BLOCKED_BY_FLAG", flag["scope"], "daily",
                        scope=flag["scope"], scheduled=scheduled)
-            self.event("BACKFILL", now, 0, "SKIPPED", "BACKFILL_NOT_COMPLETE", "minute",
-                       scope=flag["scope"], scheduled=scheduled)
             return
-        backfill = self.backfill_factory()
-        for dataset in ("daily", "minute"):
-            result = backfill.run_locked(
-                dataset, calculate_earliest_available_date(dataset, today),
-                today - timedelta(days=1), today=today,
-            )
-            self.backfill_processed_counts[dataset] = len(result.processed)
-            stop_flag = result.stop_flag or {}
-            stop_scope = stop_flag.get("scope", "NONE")
-            stop_reason = stop_flag.get("reason")
-            is_flagged = stop_scope in ("BACKFILL_FLAG", "ALL_FLAG")
-            self.event(
-                "BACKFILL", now, result.exit_code, result.outcome.value,
-                stop_reason if is_flagged and stop_reason else result.outcome.value,
-                dataset, scope=stop_scope,
-                scheduled=scheduled,
-                notify=result.outcome.value == "COMPLETED_WITH_REVIEW" or is_flagged,
-            )
-            if result.outcome.value != "COMPLETED" or result.remaining_targets or self.reporter.exit_code:
-                if dataset == "daily":
-                    self.event("BACKFILL", now, 0, "SKIPPED", "BACKFILL_NOT_COMPLETE",
-                               "minute", scheduled=scheduled)
-                break
+        dataset = "daily"
+        result = self.backfill_factory().run_locked(
+            dataset, calculate_earliest_available_date(dataset, today),
+            today - timedelta(days=1), today=today,
+        )
+        self.backfill_processed_counts[dataset] = len(result.processed)
+        stop_flag = result.stop_flag or {}
+        stop_scope = stop_flag.get("scope", "NONE")
+        stop_reason = stop_flag.get("reason")
+        is_flagged = stop_scope in ("BACKFILL_FLAG", "ALL_FLAG")
+        self.event(
+            "BACKFILL", now, result.exit_code, result.outcome.value,
+            stop_reason if is_flagged and stop_reason else result.outcome.value,
+            dataset, scope=stop_scope,
+            scheduled=scheduled,
+            notify=result.outcome.value == "COMPLETED_WITH_REVIEW" or is_flagged,
+        )
         self.event("OPS", now, self.reporter.exit_code, self._status(),
                    scope=(state.stop_flag() or {}).get("scope", "NONE"),
                    scheduled=scheduled)

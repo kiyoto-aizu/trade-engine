@@ -1,6 +1,6 @@
 """Run with python -m src.entrypoints.run_jquants_daily [--date YYYY-MM-DD] [--publish-after HH:MM]
 
-営業日のみ、日足 → 分足の順に当日分を取り込む。出力は日付・状態コードのみ。
+営業日のみ、当日分の日足を取り込む。出力は日付・状態コードのみ。
 終了コード: 0=正常、2=要確認（ATTENTION・ロックによるスキップ）、1=失敗・停止、3=429 打ち切り。
 """
 
