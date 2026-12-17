@@ -45,7 +45,7 @@ def ready():
     return DailyJobResult(DAY, DailyDecision.TARGET, [
         DatasetOutcome(dataset, True, "COMPLETE", exit_code=0, verdict="Go",
                        not_evaluated=(), stop_scope="NONE")
-        for dataset in ("daily",)
+        for dataset in ("daily", "master")
     ])
 
 
@@ -99,7 +99,7 @@ def test_order_single_lock_calendar_contract_and_no_refresh(tmp_path):
 
 
 @pytest.mark.parametrize("scheduled", [False, True])
-def test_auto_daily_and_recovery_only_touch_daily_and_preserve_minute(tmp_path, scheduled):
+def test_auto_daily_and_recovery_preserve_minute(tmp_path, scheduled):
     from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
     from src.application.jquants_single_day_ingestion import JQuantsIngestionSummary
 
@@ -149,7 +149,10 @@ def test_auto_daily_and_recovery_only_touch_daily_and_preserve_minute(tmp_path, 
     result = job.run(NOW, scheduled=scheduled)
 
     assert result["exit_code"] == 0
-    assert calls == [("daily", DAY.isoformat()), ("daily", old_day.isoformat())]
+    assert calls == [
+        ("daily", DAY.isoformat()), ("master", DAY.isoformat()),
+        ("daily", old_day.isoformat()),
+    ]
     assert state.review_dates("minute") == {old_day}
     assert all(path.read_bytes() == b"existing minute data" for path in minute_files)
     assert not any(event["dataset"] == "minute" for event in result["events"])
@@ -159,6 +162,7 @@ def test_readiness_rejects_missing_duplicate_or_unexpected_dataset():
     daily = ready()
     assert daily_ready(daily, DAY)
     assert not daily_ready(replace(daily, outcomes=[]), DAY)
+    assert not daily_ready(replace(daily, outcomes=daily.outcomes[:1]), DAY)
     assert not daily_ready(replace(daily, outcomes=daily.outcomes * 2), DAY)
     minute = replace(daily.outcomes[0], dataset="minute")
     assert not daily_ready(replace(daily, outcomes=[minute]), DAY)
@@ -188,8 +192,10 @@ def test_summary_includes_statuses_processed_counts_and_budget(tmp_path):
     assert summary.calendar_status == "COMPLETE"
     assert summary.daily_daily_status == "COMPLETE"
     assert summary.daily_minute_status == "NOT_RUN"
+    assert summary.daily_master_status == "COMPLETE"
     assert summary.backfill_daily_status == "BUDGET_EXHAUSTED"
     assert summary.backfill_minute_status == "NOT_RUN"
+    assert summary.backfill_master_status == "NOT_RUN"
     assert summary.backfill_daily_processed == 2
     assert summary.backfill_minute_processed == 0
     assert summary.budget_exhausted is True

@@ -107,6 +107,7 @@ def test_clear_removes_one_item_and_records_dates_and_reason_code(
             "reason_code": REASON_CODE,
         }],
         "minute": [],
+        "master": [],
     }
 
 

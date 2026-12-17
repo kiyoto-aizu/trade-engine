@@ -27,16 +27,23 @@ TRANSFORMER_VERSION = "3"
 _COMMON = ("O", "H", "L", "C", "Vo", "Va")
 _ADJUSTED = ("AdjFactor", "AdjO", "AdjH", "AdjL", "AdjC", "AdjVo")
 CONFIRMED_NON_CANONICAL_FIELDS = frozenset({"ExRT", "MktCap"})
+MASTER_NON_CANONICAL_FIELDS = frozenset({
+    "CoName", "CoNameEn", "S17Nm", "S33Nm", "MktNm", "MrgnNm",
+})
+MASTER_FIELDS = ("ScaleCat", "Mkt", "ProdCat", "S17", "S33", "Mrgn")
 PARQUET_FILENAME = "part-00000.parquet"
 CURRENT_HISTORY_FILENAME = "CURRENT_HISTORY.jsonl"
 _JST = ZoneInfo("Asia/Tokyo")
 
 
 def canonical_schema(dataset: str) -> pa.Schema:
-    if dataset not in {"daily", "minute"}:
+    if dataset not in {"daily", "minute", "master"}:
         raise ValueError("Invalid dataset")
     fields = [pa.field("Code", pa.string(), nullable=False),
               pa.field("Date", pa.date32(), nullable=False)]
+    if dataset == "master":
+        fields.extend(pa.field(name, pa.string(), nullable=False) for name in MASTER_FIELDS)
+        return pa.schema(fields)
     if dataset == "minute":
         fields.append(pa.field("Time", pa.timestamp("us", tz="Asia/Tokyo"), nullable=False))
     fields.extend(pa.field(name, pa.float64()) for name in _COMMON)
@@ -282,7 +289,9 @@ class JQuantsCanonicalStore:
                     quality["input_rows"] += 1
                     extras = set(record) - set(schema.names)
                     observed_fields.update(extras)
-                    unapproved = extras - CONFIRMED_NON_CANONICAL_FIELDS
+                    approved = (MASTER_NON_CANONICAL_FIELDS if dataset == "master"
+                                else CONFIRMED_NON_CANONICAL_FIELDS)
+                    unapproved = extras - approved
                     unsupported.update(unapproved)
                     quality["rows_with_unknown_fields"] += bool(unapproved)
                     for name in extras:
@@ -338,8 +347,12 @@ class JQuantsCanonicalStore:
 
 
 def _convert_row(record: Mapping[str, Any], dataset: str, target_date: str) -> dict[str, Any]:
-    required = {"Code", "Date", *_COMMON}
-    required.update((*_ADJUSTED, "UL", "LL") if dataset == "daily" else ("Time",))
+    required = {"Code", "Date"}
+    if dataset == "master":
+        required.update(MASTER_FIELDS)
+    else:
+        required.update(_COMMON)
+        required.update((*_ADJUSTED, "UL", "LL") if dataset == "daily" else ("Time",))
     if not required.issubset(record):
         raise ValueError("Missing required fields")
     code = record["Code"]
@@ -348,6 +361,15 @@ def _convert_row(record: Mapping[str, Any], dataset: str, target_date: str) -> d
     if record["Date"] != target_date:
         raise ValueError("Record date mismatch")
     row: dict[str, Any] = {"Code": code, "Date": strict_date(record["Date"])}
+    if dataset == "master":
+        if len(code) != 5:
+            raise ValueError("Invalid master Code")
+        for name in MASTER_FIELDS:
+            value = record[name]
+            if not isinstance(value, str) or not value:
+                raise ValueError("Invalid master field")
+            row[name] = value
+        return row
     if dataset == "minute":
         value = record["Time"]
         if not isinstance(value, str) or re.fullmatch(r"[0-9]{2}:[0-9]{2}", value) is None:

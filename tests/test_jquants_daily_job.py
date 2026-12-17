@@ -129,16 +129,16 @@ def test_not_published_does_not_ingest():
     assert result.exit_code == 0
 
 
-def test_business_day_runs_daily_only():
+def test_business_day_runs_daily_then_master_without_minute():
     j, ingestion = job()
     result = run(j)
-    assert ingestion.calls == [("daily", "2026-10-30")]
+    assert ingestion.calls == [("daily", "2026-10-30"), ("master", "2026-10-30")]
     assert result.exit_code == 0
 
 
 def test_verification_is_recorded_per_dataset():
     j, _ = job(verify=lambda summary: ("Go", ()))
-    assert [o.verdict for o in run(j).outcomes] == ["Go"]
+    assert [o.verdict for o in run(j).outcomes] == ["Go", "Go"]
 
 
 @pytest.mark.parametrize("category", ["AUTH_ERROR", "PERMISSION_OR_CONTRACT_ERROR"])
@@ -147,7 +147,7 @@ def test_401_403_halt_everything_and_hold_flag(category):
     result = run(j)
     assert [c[0] for c in ingestion.calls] == ["daily"]
     assert result.halt_flag_required and result.exit_code == 1
-    assert len(result.outcomes) == 1
+    assert len(result.outcomes) == 2 and not result.outcomes[1].ran
 
 
 @pytest.mark.parametrize("category", ["CLIENT_REQUEST_ERROR", "QUALITY_ERROR"])
@@ -180,7 +180,7 @@ def test_429_abort_keeps_exit_code_3():
     result = run(j)
     assert [c[0] for c in ingestion.calls] == ["daily"]
     assert result.outcomes[0].stop_action is StopAction.STOP_TODAY
-    assert len(result.outcomes) == 1
+    assert len(result.outcomes) == 2 and not result.outcomes[1].ran
     assert result.exit_code == 3 and not result.halt_flag_required
 
 

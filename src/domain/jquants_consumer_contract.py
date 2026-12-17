@@ -52,7 +52,7 @@ class ConsumerRequest:
 
     def __post_init__(self) -> None:
         if self.dataset not in CONTRACT_YEARS:
-            raise ConsumerContractError("dataset must be daily or minute")
+            raise ConsumerContractError("unknown dataset")
         if not isinstance(self.schema_version, str) or not self.schema_version:
             raise ConsumerContractError("schema_version is required")
         if not self.columns or len(set(self.columns)) != len(self.columns):

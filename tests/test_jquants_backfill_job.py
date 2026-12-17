@@ -102,6 +102,29 @@ def test_runs_oldest_first_and_completes(tmp_path):
     assert result.stop_flag is None
 
 
+def test_master_backfill_uses_existing_budget_and_stop_rules(tmp_path):
+    ingestion = FakeIngestion({START.isoformat(): {"category": "QUALITY_ERROR", "status": "FAILED"}})
+    usecase, state = _usecase(tmp_path, FakePlanner(_plan(*days(2))), ingestion)
+    result = usecase.run("master", START, TODAY)
+    assert ingestion.calls == [START.isoformat()]
+    assert result.outcome is BackfillOutcome.STOPPED
+    assert result.reason is StopReason.QUALITY_ERROR
+    assert state.failed_streak("master") == 1
+
+
+def test_old_state_preserves_audit_and_accepts_master_entries(tmp_path):
+    state = JQuantsBackfillStateStore(tmp_path / "state")
+    state.mark_review("PERMISSION_403", "daily", START)
+    saved = state.load()
+    saved["review_clear_audit"].pop("master")
+    path = tmp_path / "state" / "backfill_state.json"
+    path.write_text(json.dumps(saved), encoding="utf-8")
+    state.mark_review("PERMISSION_403", "master", START)
+    assert state.review_dates("daily") == {START}
+    assert state.review_dates("master") == {START}
+    assert state.load()["review_clear_audit"]["master"] == []
+
+
 def test_completed_with_review_when_attention_remains(tmp_path):
     usecase, _ = _usecase(
         tmp_path, FakePlanner(_plan(START, attention=[START + timedelta(days=9)])),
@@ -590,7 +613,8 @@ def test_policy_and_usecase_do_not_import_network_modules():
         if isinstance(n, ast.ImportFrom)}
 
 
-def test_entrypoint_dry_run_does_not_build_ingestion(monkeypatch, tmp_path, capsys):
+@pytest.mark.parametrize("dataset", ["daily", "master"])
+def test_entrypoint_dry_run_does_not_build_ingestion(monkeypatch, tmp_path, capsys, dataset):
     from src.entrypoints import run_jquants_backfill as entry
 
     class Planner:
@@ -607,14 +631,15 @@ def test_entrypoint_dry_run_does_not_build_ingestion(monkeypatch, tmp_path, caps
     state = JQuantsBackfillStateStore(tmp_path)
     state.set_stop_flag("BACKFILL_FLAG", "REPEATED_REVIEW_STOP", TODAY)
     monkeypatch.setattr(entry, "JQuantsRawStore", lambda: object())
-    monkeypatch.setattr(entry, "RawStoreLedgerState", lambda store: object())
+    monkeypatch.setattr(entry, "RawStoreLedgerState", lambda raw, canonical: object())
     monkeypatch.setattr(entry, "JQuantsBackfillPlanner", Planner)
     monkeypatch.setattr(entry, "JQuantsSingleDayIngestion", forbidden)
     monkeypatch.setattr(entry, "JQuantsBackfillUseCase", forbidden)
-    code = entry.main(["--dataset", "daily", "--from", "2026-10-01", "--to", "2026-10-02"])
+    code = entry.main(["--dataset", dataset, "--from", "2026-10-01", "--to", "2026-10-02"])
     assert code == 0
     output = json.loads(capsys.readouterr().out)
     assert output["status"] == "DRY_RUN"
+    assert output["dataset"] == dataset
     assert output["stop_flag"] == {
         "scope": "BACKFILL_FLAG", "reason": "REPEATED_REVIEW_STOP", "set_on": TODAY.isoformat(),
     }
@@ -637,7 +662,7 @@ def test_entrypoint_dry_run_refuses_to_read_state_when_lock_is_held(
     monkeypatch.setattr(entry, "JQuantsBackfillStateStore", lambda directory: state)
     monkeypatch.setattr(state, "stop_flag", lambda: pytest.fail("state read without lock"))
     monkeypatch.setattr(entry, "JQuantsRawStore", lambda: object())
-    monkeypatch.setattr(entry, "RawStoreLedgerState", lambda store: object())
+    monkeypatch.setattr(entry, "RawStoreLedgerState", lambda raw, canonical: object())
     monkeypatch.setattr(entry, "JQuantsBackfillPlanner", Planner)
 
     with state.global_lock():
@@ -673,7 +698,7 @@ def test_entrypoint_execute_outputs_stop_flag_without_api(monkeypatch, tmp_path,
 
     monkeypatch.setattr(entry.config, "JQUANTS_BACKFILL_STATE_DIRECTORY", tmp_path / "state")
     monkeypatch.setattr(entry, "JQuantsRawStore", RawStore)
-    monkeypatch.setattr(entry, "RawStoreLedgerState", lambda store: object())
+    monkeypatch.setattr(entry, "RawStoreLedgerState", lambda raw, canonical: object())
     monkeypatch.setattr(entry, "JQuantsBackfillPlanner", lambda *args: object())
     monkeypatch.setattr(entry, "JQuantsCanonicalStore", lambda *args: CanonicalStore())
     monkeypatch.setattr(entry, "JQuantsSingleDayIngestion", lambda *args, **kwargs: object())

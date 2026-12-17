@@ -18,6 +18,7 @@ MB = 1000**2
 DEFAULT_RUN_BYTES = {
     "daily": {"raw": 1 * MB, "canonical": MB // 5},
     "minute": {"raw": 65 * MB, "canonical": 8 * MB},
+    "master": {"raw": 65 * MB, "canonical": 8 * MB},
 }
 
 

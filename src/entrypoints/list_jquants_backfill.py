@@ -12,6 +12,7 @@ from src.config import config
 from src.domain.jquants_business_calendar import BusinessCalendarError
 from src.domain.jquants_consumer_contract import ConsumerContractError
 from src.infrastructure.market_data.jquants_calendar_store import JQuantsCalendarStore
+from src.infrastructure.market_data.jquants_canonical_store import JQuantsCanonicalError, JQuantsCanonicalStore
 from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
 from src.infrastructure.market_data.jquants_raw_store import JQuantsRawStore, JQuantsRawStoreError
 
@@ -29,17 +30,19 @@ def _date_argument(value: str) -> date:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="List J-Quants backfill targets (no network)")
-    parser.add_argument("--dataset", choices=("daily", "minute"), required=True)
+    parser.add_argument("--dataset", choices=("daily", "minute", "master"), required=True)
     parser.add_argument("--from", dest="start", type=_date_argument, required=True)
     parser.add_argument("--to", dest="end", type=_date_argument, required=True)
     args = parser.parse_args(argv)
     try:
         planner = JQuantsBackfillPlanner(
             JQuantsCalendarStore(config.JQUANTS_CALENDAR_DIRECTORY),
-            RawStoreLedgerState(JQuantsRawStore()),
+            RawStoreLedgerState(
+                JQuantsRawStore(), JQuantsCanonicalStore(config.JQUANTS_CANONICAL_DIRECTORY)
+            ),
         )
         plan = planner.plan(args.dataset, args.start, args.end, date.today())
-    except (BusinessCalendarError, ConsumerContractError, JQuantsRawStoreError, OSError,
+    except (BusinessCalendarError, ConsumerContractError, JQuantsRawStoreError, JQuantsCanonicalError, OSError,
             ValueError) as exc:
         print(json.dumps({"status": "FAILED", "error_category": type(exc).__name__}))
         return 1

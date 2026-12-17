@@ -19,7 +19,7 @@ from src.domain.jquants_backfill_policy import StopReason
 LOCK_FILE = "backfill.lock"
 STATE_FILE = "backfill_state.json"
 REVIEW_KINDS = ("PERMISSION_403", "OUT_OF_CONTRACT_400", "UNEXPECTED_400_IN_RANGE", "UNKNOWN_STATUS")
-REVIEW_DATASETS = ("daily", "minute")
+REVIEW_DATASETS = ("daily", "minute", "master")
 _STOP_REASONS = frozenset(reason.value for reason in StopReason)
 DAILY_REASONS = frozenset({
     "AUTH_ERROR", "PERMISSION_ERROR", "DISK_SPACE_CRITICAL", "DISK_UNMEASURABLE",
@@ -93,6 +93,9 @@ class JQuantsBackfillStateStore:
             if not required_fields.issubset(state):
                 raise ValueError
             merged = {**_empty_state(), **state}
+            audit = merged["review_clear_audit"]
+            if isinstance(audit, dict) and set(audit) == {"daily", "minute"}:
+                merged["review_clear_audit"] = {**audit, "master": []}
             if not isinstance(merged["today_stops"], dict) or not isinstance(
                 merged["cause_stops"], dict
             ):

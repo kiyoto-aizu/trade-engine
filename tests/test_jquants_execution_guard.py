@@ -111,13 +111,13 @@ def test_daily_backfill_history_does_not_block_and_lock_covers_daily(state):
         return JQuantsIngestionSummary(**kwargs, status="COMPLETE")
 
     result = make_job(state, lambda: Mock(run=ingest)).run(DAY, datetime.combine(DAY, time(18)))
-    assert result.exit_code == 0 and calls == ["daily"]
+    assert result.exit_code == 0 and calls == ["daily", "master"]
     with state.global_lock():
         pass
 
 
 @pytest.mark.parametrize("kind", REVIEW_KINDS)
-@pytest.mark.parametrize("dataset", ["daily", "minute"])
+@pytest.mark.parametrize("dataset", ["daily", "minute", "master"])
 def test_review_excludes_only_matching_dataset_date(state, kind, dataset):
     state.mark_review(kind, dataset, DAY)
     calls = []
@@ -132,8 +132,12 @@ def test_review_excludes_only_matching_dataset_date(state, kind, dataset):
         assert result.exit_code == 2 and calls == []
         excluded = result.outcomes[0]
         assert not excluded.ran and excluded.reason == "REVIEW_EXCLUDED"
+        assert result.outcomes[1].reason == "STOPPED_EARLIER"
+    elif dataset == "master":
+        assert result.exit_code == 2 and calls == ["daily"]
+        assert result.outcomes[1].reason == "REVIEW_EXCLUDED"
     else:
-        assert result.exit_code == 0 and calls == ["daily"]
+        assert result.exit_code == 0 and calls == ["daily", "master"]
     # An adjacent review date must not exclude the current date.
     other = date(2026, 10, 29)
     other_state = state.load()
@@ -141,16 +145,17 @@ def test_review_excludes_only_matching_dataset_date(state, kind, dataset):
     state.save(other_state)
     calls.clear()
     assert job.run(DAY, datetime.combine(DAY, time(18))).exit_code == 0
-    assert calls == ["daily"]
+    assert calls == ["daily", "master"]
 
 
-def test_both_reviewed_dates_are_reported_not_success(state):
-    for dataset in ("daily", "minute"):
+def test_daily_review_stops_master_even_if_both_reviewed(state):
+    for dataset in ("daily", "master"):
         state.mark_review("UNKNOWN_STATUS", dataset, DAY)
     result = make_job(state).run(DAY, datetime.combine(DAY, time(18)))
     assert result.exit_code == 2
     assert result.as_dict()["run_date"] == DAY.isoformat()
-    assert all(not o.ran and o.reason == "REVIEW_EXCLUDED" for o in result.outcomes)
+    assert [o.reason for o in result.outcomes] == ["REVIEW_EXCLUDED", "STOPPED_EARLIER"]
+    assert all(not o.ran for o in result.outcomes)
 
 
 def test_daily_build_job_wires_guard_before_ingestion(state, monkeypatch, capsys):

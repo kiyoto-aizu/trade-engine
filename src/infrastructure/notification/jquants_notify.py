@@ -53,12 +53,15 @@ class JQuantsOpsSummaryNotifier:
                     f"カレンダー: {summary.calendar_status}",
                     "日次: "
                     f"daily={summary.daily_daily_status}, "
-                    f"minute={summary.daily_minute_status}",
+                    f"minute={summary.daily_minute_status}, "
+                    f"master={summary.daily_master_status}",
                     "補填: "
                     f"daily={summary.backfill_daily_status} "
                     f"({summary.backfill_daily_processed}日分), "
                     f"minute={summary.backfill_minute_status} "
-                    f"({summary.backfill_minute_processed}日分)",
+                    f"({summary.backfill_minute_processed}日分), "
+                    f"master={summary.backfill_master_status} "
+                    f"({summary.backfill_master_processed}日分)",
                     f"予算到達: {'あり' if summary.budget_exhausted else 'なし'}",
                     f"終了コード: {summary.exit_code}",
                 ],

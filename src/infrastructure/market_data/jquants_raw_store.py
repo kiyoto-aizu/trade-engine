@@ -376,6 +376,18 @@ class JQuantsRawStore:
         finally:
             self._release_dataset_lock(handle)
 
+    @contextmanager
+    def publication_read_lock(
+        self, *, kind: str, endpoint: str, conditions: Mapping[str, Any]
+    ) -> Generator[None, None, None]:
+        """Exclude ingestion and direct capture while reading a publication."""
+        with self.ingestion_lock(kind=kind, endpoint=endpoint, conditions=conditions) as dataset_id:
+            handle = self._acquire_dataset_lock(dataset_id)
+            try:
+                yield
+            finally:
+                self._release_dataset_lock(handle)
+
     def resolve_published(
         self, *, kind: str, endpoint: str, conditions: Mapping[str, Any]
     ) -> JQuantsPublishedRaw | None:
@@ -1088,11 +1100,15 @@ class JQuantsRawStore:
         row_count = 0
         page_hashes: list[str] = []
         seen_page_hashes: set[str] = set()
+        has_next_page = True
         with pages_path.open("xb") as output:
             for expected_page_number, page in enumerate(pages, start=1):
+                if not has_next_page:
+                    raise JQuantsRawValidationError("Unexpected J-Quants page")
                 page_hash, page_rows = self._validate_page(
                     page, expected_page_number, endpoint
                 )
+                has_next_page = page.metadata.has_next_page
                 if page_rows and page_hash in seen_page_hashes:
                     raise JQuantsRawValidationError("Duplicate J-Quants page detected")
                 if page_rows:
@@ -1131,6 +1147,8 @@ class JQuantsRawStore:
                 page_hashes.append(page_hash)
         if page_count == 0:
             raise JQuantsRawValidationError("J-Quants returned no pages")
+        if has_next_page:
+            raise JQuantsRawValidationError("J-Quants pagination incomplete")
         return page_count, row_count, page_hashes
 
     @staticmethod
@@ -1165,6 +1183,12 @@ class JQuantsRawStore:
             or not isinstance(raw_payload.get("data"), list)
         ):
             raise JQuantsRawValidationError("J-Quants raw response data is inconsistent")
+        next_key = raw_payload.get("pagination_key")
+        if (
+            (next_key is not None and (not isinstance(next_key, str) or not next_key))
+            or metadata.has_next_page != (next_key is not None)
+        ):
+            raise JQuantsRawValidationError("J-Quants pagination metadata is inconsistent")
         safe_body = JQuantsRawStore._json_text({"data": list(page.data)}).encode("utf-8")
         return hashlib.sha256(safe_body).hexdigest(), len(page.data)
 
@@ -1762,7 +1786,7 @@ class JQuantsRawStore:
 
     @staticmethod
     def _dataset_id(kind: str, endpoint: str, conditions: Mapping[str, str]) -> str:
-        if not isinstance(kind, str) or kind not in {"daily", "minute"}:
+        if not isinstance(kind, str) or kind not in {"daily", "minute", "master"}:
             raise JQuantsRawValidationError("J-Quants dataset kind is invalid")
         identity = {
             "kind": kind,

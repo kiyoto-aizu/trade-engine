@@ -25,7 +25,7 @@ from src.infrastructure.market_data.jquants_backfill_state import (
     JQuantsBackfillStateStore,
 )
 from src.infrastructure.market_data.jquants_calendar_store import JQuantsCalendarStore
-from src.infrastructure.market_data.jquants_canonical_store import JQuantsCanonicalStore
+from src.infrastructure.market_data.jquants_canonical_store import JQuantsCanonicalError, JQuantsCanonicalStore
 from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
 from src.infrastructure.market_data.jquants_raw_store import JQuantsRawStore, JQuantsRawStoreError
 from src.infrastructure.notification.jquants_notify import notify_critical
@@ -43,7 +43,7 @@ def _date_argument(value: str) -> date:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="J-Quants past-data backfill")
-    parser.add_argument("--dataset", choices=("daily", "minute"))
+    parser.add_argument("--dataset", choices=("daily", "minute", "master"))
     parser.add_argument("--from", dest="start", type=_date_argument)
     parser.add_argument("--to", dest="end", type=_date_argument)
     parser.add_argument("--max-days", type=int)
@@ -92,9 +92,10 @@ def main(argv: list[str] | None = None) -> int:
         end = args.end or today - timedelta(days=1)
         with state.global_lock():
             raw_store = JQuantsRawStore()
+            canonical_store = JQuantsCanonicalStore(config.JQUANTS_CANONICAL_DIRECTORY)
             planner = JQuantsBackfillPlanner(
                 JQuantsCalendarStore(config.JQUANTS_CALENDAR_DIRECTORY),
-                RawStoreLedgerState(raw_store),
+                RawStoreLedgerState(raw_store, canonical_store),
             )
             if not args.execute:
                 plan = planner.plan(args.dataset, start, end, today)
@@ -105,7 +106,6 @@ def main(argv: list[str] | None = None) -> int:
                     "summary": {k: len(v) for k, v in plan.as_dict().items()},
                 }, sort_keys=True))
                 return 0
-            canonical_store = JQuantsCanonicalStore(config.JQUANTS_CANONICAL_DIRECTORY)
             ingestion = JQuantsSingleDayIngestion(
                 raw_store, canonical_store,
                 metrics_directory=config.JQUANTS_EXECUTION_METRICS_DIRECTORY,
@@ -127,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
         }, sort_keys=True))
         return 2
     except (BackfillStateError, BusinessCalendarError, ConsumerContractError,
-            JQuantsRawStoreError, OSError, ValueError, sqlite3.Error) as exc:
+            JQuantsRawStoreError, JQuantsCanonicalError, OSError, ValueError, sqlite3.Error) as exc:
         print(json.dumps({"status": "FAILED", "error_category": type(exc).__name__}))
         return 1
     print(json.dumps(result.as_dict(), sort_keys=True))

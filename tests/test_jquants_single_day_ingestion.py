@@ -13,6 +13,7 @@ import pytest
 
 from src.application.jquants_single_day_ingestion import JQuantsSingleDayIngestion
 from src.entrypoints import ingest_jquants_single_day as cli
+from src.domain.jquants_datasets import ENDPOINTS
 from src.infrastructure.market_data import jquants_canonical_store as canonical_module
 from src.infrastructure.market_data.jquants_canonical_store import (
     JQuantsCanonicalStore, canonical_schema,
@@ -43,9 +44,10 @@ def row(dataset="daily", code="123A0", **changes):
 
 
 class Client:
-    def __init__(self, pages, dataset="daily"):
+    def __init__(self, pages, dataset="daily", *, incomplete=False):
         self.pages = pages
         self.dataset = dataset
+        self.incomplete = incomplete
         self.calls = []
         self.closed = False
 
@@ -55,12 +57,14 @@ class Client:
     def iter_pages(self, endpoint, params=None):
         self.calls.append((endpoint, dict(params or {})))
         for number, records in enumerate(self.pages, 1):
-            payload = {"data": records, "pagination_key": "SECRET_PAGE_KEY"}
+            has_next = number < len(self.pages) if isinstance(self.pages, list) else self.incomplete
+            payload = {"data": records}
+            if has_next:
+                payload["pagination_key"] = "SECRET_PAGE_KEY"
             yield JQuantsPage(
                 tuple(records), json.dumps(payload).encode(),
-                JQuantsPageMetadata(f"equities/bars/{self.dataset}", number,
-                                    len(records), 200,
-                                    number < len(self.pages) if isinstance(self.pages, list) else True),
+                JQuantsPageMetadata(ENDPOINTS[self.dataset], number,
+                                    len(records), 200, has_next),
             )
 
 
@@ -88,6 +92,173 @@ def table(stores, dataset="daily"):
     path = (canonical.directory / dataset / f"date={DAY}" / "generations"
             / manifest["generation_id"] / "part-00000.parquet")
     return pq.ParquetFile(path).read()
+
+
+def master_row(code="123A0", **changes):
+    result = {
+        "Code": code, "Date": DAY, "ScaleCat": "TOPIX Small 1",
+        "Mkt": "0111", "ProdCat": "011", "S17": "16", "S33": "7200",
+        "Mrgn": "1", "CoName": "Synthetic", "CoNameEn": "Synthetic",
+        "S17Nm": "Synthetic", "S33Nm": "Synthetic", "MktNm": "Synthetic",
+        "MrgnNm": "Synthetic",
+    }
+    result.update(changes)
+    return result
+
+
+def test_master_complete_pages_and_canonical_columns(stores):
+    client = Client([[master_row()], [master_row(code="99990", ScaleCat="-")]], "master")
+    result = run(stores, client, dataset="master")
+    assert result.status == "COMPLETE"
+    assert client.calls == [("equities/master", {"date": DAY})]
+    assert (result.page_count, result.row_count, result.symbol_count) == (2, 2, 2)
+    output = table(stores, "master")
+    assert output.schema == canonical_schema("master")
+    assert output.to_pylist()[0]["ScaleCat"] == "TOPIX Small 1"
+    assert "CoName" not in output.column_names
+
+    from src.application.jquants_canonical_input import JQuantsCanonicalInputUseCase
+    from src.infrastructure.market_data.jquants_canonical_reader import JQuantsCanonicalReader
+    from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
+
+    class Calendar:
+        def categories(self, start, end):
+            return {date.fromisoformat(DAY): 1}
+
+    day = date.fromisoformat(DAY)
+    loaded = JQuantsCanonicalInputUseCase(
+        JQuantsCanonicalReader(stores[1], stores[0]), Calendar()
+    ).load(dataset="master", schema_version="1", columns=("Code", "ScaleCat"),
+           start=day, end=day, today=day)
+    assert loaded.tables[day].num_rows == 2
+    assert loaded.record.generations[0].generation_id == result.canonical_generation_id
+    assert RawStoreLedgerState(*stores).state("master", day) == "COMPLETE"
+
+
+@pytest.mark.parametrize("changes", [
+    {"Date": "2026-10-19"}, {"ScaleCat": None}, {"Mkt": 111},
+    {"Code": "1234"},
+])
+def test_master_invalid_refresh_keeps_previous_generation(stores, changes):
+    from src.domain.jquants_consumer_contract import VERIFY_BROKEN
+    from src.infrastructure.market_data.jquants_canonical_reader import JQuantsCanonicalReader
+    from src.infrastructure.market_data.jquants_canonical_store import JQuantsCanonicalError
+    from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
+
+    first = run(stores, Client([[master_row()]], "master"), dataset="master")
+    reader = JQuantsCanonicalReader(stores[1], stores[0])
+    assert reader.observe("master", DAY).generation_id == first.canonical_generation_id
+    second = run(stores, Client([[master_row(**changes)]], "master"),
+                 dataset="master", refresh=True)
+    assert second.status == "FAILED"
+    assert second.error_category == "QUALITY_ERROR"
+    assert stores[1].current_manifest("master", DAY)["generation_id"] == first.canonical_generation_id
+    assert RawStoreLedgerState(*stores).state("master", date.fromisoformat(DAY)) == "FAILED"
+    assert reader.observe("master", DAY).verify_error == VERIFY_BROKEN
+    with pytest.raises(JQuantsCanonicalError):
+        reader.read_columns("master", DAY, first.canonical_generation_id, ("Code",))
+
+
+def test_master_incomplete_pages_keep_previous_generation(stores):
+    from src.domain.jquants_consumer_contract import VERIFY_BROKEN
+    from src.infrastructure.market_data.jquants_canonical_reader import JQuantsCanonicalReader
+
+    first = run(stores, Client([[master_row()]], "master"), dataset="master")
+
+    def incomplete():
+        yield [master_row(ScaleCat="TOPIX Core30")]
+
+    second = run(stores, Client(incomplete(), "master", incomplete=True), dataset="master", refresh=True)
+    assert second.status == "FAILED"
+    assert stores[1].current_manifest("master", DAY)["generation_id"] == first.canonical_generation_id
+    assert JQuantsCanonicalReader(stores[1], stores[0]).observe("master", DAY).verify_error == VERIFY_BROKEN
+
+
+def test_master_duplicate_across_pages_does_not_replace_current(stores):
+    first = run(stores, Client([[master_row()]], "master"), dataset="master")
+    changed = master_row(ScaleCat="TOPIX Core30")
+    second = run(stores, Client([[changed], [master_row()]], "master"),
+                 dataset="master", refresh=True)
+    assert second.status == "FAILED"
+    assert second.error_category == "QUALITY_ERROR"
+    assert stores[1].current_manifest("master", DAY)["generation_id"] == first.canonical_generation_id
+
+
+def test_master_failed_conversion_remains_a_backfill_target(stores):
+    from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
+    from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
+
+    class Calendar:
+        def categories(self, start, end):
+            return {date.fromisoformat(DAY): 1}
+
+    result = run(stores, Client([[master_row(ScaleCat=None)]], "master"), dataset="master")
+    assert result.status == "FAILED"
+    day = date.fromisoformat(DAY)
+    planner = JQuantsBackfillPlanner(Calendar(), RawStoreLedgerState(*stores))
+    plan = planner.plan("master", day, day, day)
+    assert plan.targets == (day,) and not plan.completed
+
+
+def test_master_failed_attempt_with_unchanged_raw_is_not_complete(stores):
+    from src.domain.jquants_consumer_contract import VERIFY_BROKEN
+    from src.infrastructure.market_data.jquants_canonical_reader import JQuantsCanonicalReader
+    from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
+
+    run(stores, Client([[master_row()]], "master"), dataset="master")
+    attempt = stores[1].directory / "master" / f"date={DAY}" / "ATTEMPT.json"
+    attempt.write_text(json.dumps({"state": "FAILED"}), encoding="ascii")
+    assert RawStoreLedgerState(*stores).state("master", date.fromisoformat(DAY)) == "FAILED"
+    assert JQuantsCanonicalReader(stores[1], stores[0]).observe("master", DAY).verify_error == VERIFY_BROKEN
+
+
+def test_master_read_recovers_after_successful_refresh(stores):
+    from src.domain.jquants_consumer_contract import VERIFY_BROKEN
+    from src.infrastructure.market_data.jquants_canonical_reader import JQuantsCanonicalReader
+
+    run(stores, Client([[master_row()]], "master"), dataset="master")
+    run(stores, Client([[master_row(ScaleCat=None)]], "master"),
+        dataset="master", refresh=True)
+    reader = JQuantsCanonicalReader(stores[1], stores[0])
+    assert reader.observe("master", DAY).verify_error == VERIFY_BROKEN
+    recovered = run(stores, Client([[master_row(ScaleCat="TOPIX Core30")]], "master"),
+                    dataset="master", refresh=True)
+    assert recovered.status == "COMPLETE"
+    assert reader.observe("master", DAY).generation_id == recovered.canonical_generation_id
+    assert reader.read_columns("master", DAY, recovered.canonical_generation_id,
+                               ("ScaleCat",)).to_pylist() == [{"ScaleCat": "TOPIX Core30"}]
+
+
+def test_master_read_is_exclusive_with_ingestion_and_direct_capture(stores, monkeypatch):
+    from src.domain.jquants_consumer_contract import VERIFY_BROKEN
+    from src.infrastructure.market_data.jquants_canonical_reader import JQuantsCanonicalReader
+    from src.infrastructure.market_data.jquants_raw_store import JQuantsDatasetAlreadyRunningError
+
+    first = run(stores, Client([[master_row()]], "master"), dataset="master")
+    reader = JQuantsCanonicalReader(stores[1], stores[0])
+    conditions = {"kind": "master", "endpoint": ENDPOINTS["master"],
+                  "conditions": {"date": DAY}}
+    with stores[0].ingestion_lock(**conditions) as dataset_id:
+        assert reader.observe("master", DAY).verify_error == VERIFY_BROKEN
+        with pytest.raises(JQuantsDatasetAlreadyRunningError):
+            reader.read_columns("master", DAY, first.canonical_generation_id, ("Code",))
+
+    handle = stores[0]._acquire_dataset_lock(dataset_id)
+    try:
+        assert reader.observe("master", DAY).verify_error == VERIFY_BROKEN
+    finally:
+        stores[0]._release_dataset_lock(handle)
+
+    original = stores[0].resolve_published
+    attempted = []
+    def try_refresh(**kwargs):
+        client = Client([[master_row(ScaleCat="TOPIX Core30")]], "master")
+        attempted.append(run(stores, client, dataset="master", refresh=True))
+        assert not client.calls
+        return original(**kwargs)
+    monkeypatch.setattr(stores[0], "resolve_published", try_refresh)
+    assert reader.observe("master", DAY).generation_id == first.canonical_generation_id
+    assert attempted[0].status == "FAILED"
 
 
 @pytest.mark.parametrize("dataset", ["daily", "minute"])

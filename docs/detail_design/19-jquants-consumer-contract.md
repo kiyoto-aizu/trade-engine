@@ -13,7 +13,7 @@
 
 ## 2. canonical schema の運用ルール
 
-現状の実装（`jquants_canonical_store.py`）: `SCHEMA_VERSION="1"`、datasetは `daily` / `minute`、列は `canonical_schema()` が定義する。
+現状の実装（`jquants_canonical_store.py`）: `SCHEMA_VERSION="1"`、datasetは `daily` / `minute` / `master`、列は `canonical_schema()` が定義する。master は新規 dataset であり、既存 dataset の v1 schema は変更しない。
 世代IDは dataset・日付・raw世代/hash・schema版・transformer版のhashで、manifestが `schema_version` を持つ。
 
 ### 2-1. 確定ルール
@@ -63,7 +63,7 @@ ATR・移動平均・ランキングなど自前で計算した値はcanonical�
 
 | 項目 | 内容 |
 | --- | --- |
-| `dataset` | `daily` または `minute` |
+| `dataset` | `daily`、`minute` または `master` |
 | `schema_version` | 要求する版。実装と一致しなければ失敗し、暗黙に読み替えない |
 | 使う列 | 利用側が使う列の一覧。追加列を使わなければ旧版と同じ結果を再現できる |
 | 期間 | 開始日・終了日（`YYYY-MM-DD`、両端含む）。営業日の自動補完をしない |
@@ -93,6 +93,8 @@ ATR・移動平均・ランキングなど自前で計算した値はcanonical�
 - manifest・Parquetの検証に失敗した日は欠損日にせず、エラーとして失敗させる（壊れたデータを欠損扱いにしない）。
   版の不一致による失敗は「旧版のため要再作成」として、壊れたデータの失敗とは別のメッセージにする（2-2）。
 - 利用側はcanonicalを書き換えない（読み取り専用）。
+- F2入力は本番設定で120営業日の日足と当日マスタを検証し、欠損時は取引不可とする。使用世代の記録は後段に渡す。研究互換入力は、日別に取得した `AdjC` の調整基準が揃っていることを証明できないため、現状は `DATA_NOT_READY` とする。研究互換の実現には共通基準のデータ供給・検証方法が別途必要である。
+- `master` は取込失敗や更新途中に旧 canonical が残っていても利用しない。raw 台帳が COMPLETE、raw と canonical の世代が一致し、変換試行が当該 canonical を VALIDATED としていることを、取込・raw 取得と共通のロックで保護して読み取り時にも確認する。ロック競合時は取引不可とする。
 
 ## 4. 既存Yahoo/自前データへの暗黙フォールバック禁止
 

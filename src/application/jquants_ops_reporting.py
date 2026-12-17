@@ -43,6 +43,9 @@ def build_ops_summary(events, execution_day, overall_status, exit_code, backfill
             for event in events
         ),
         exit_code,
+        daily_master_status=status_for("DAILY", "master"),
+        backfill_master_status=status_for("BACKFILL", "master"),
+        backfill_master_processed=backfill_processed.get("master", 0),
     )
 
 

@@ -42,8 +42,8 @@ def aggregate_exit_codes(codes) -> int:
 def daily_ready(result, today: date) -> bool:
     return (
         result.run_date == today and result.decision.value == "TARGET"
-        and {item.dataset for item in result.outcomes} == {"daily"}
-        and len(result.outcomes) == 1
+        and {item.dataset for item in result.outcomes} == {"daily", "master"}
+        and len(result.outcomes) == 2
         and all(
             item.ran and item.status == "COMPLETE" and item.exit_code == 0
             and item.verdict == "Go" and not item.not_evaluated
@@ -78,7 +78,7 @@ class JQuantsOpsEvent:
             raise ValueError("invalid operational event")
         if self.status not in STATUSES or self.reason not in REASONS:
             raise ValueError("invalid operational code")
-        if self.dataset not in (None, "daily", "minute") or self.stop_scope not in (
+        if self.dataset not in (None, "daily", "minute", "master") or self.stop_scope not in (
             "UNKNOWN", "NONE", "ALL_FLAG", "BACKFILL_FLAG",
         ):
             raise ValueError("invalid operational scope")
@@ -106,6 +106,9 @@ class JQuantsOpsSummary:
     backfill_minute_processed: int
     budget_exhausted: bool
     exit_code: int
+    daily_master_status: str = "NOT_RUN"
+    backfill_master_status: str = "NOT_RUN"
+    backfill_master_processed: int = 0
 
     def __post_init__(self):
         if date.fromisoformat(self.day).isoformat() != self.day:
@@ -115,10 +118,12 @@ class JQuantsOpsSummary:
             self.overall_status, self.calendar_status,
             self.daily_daily_status, self.daily_minute_status,
             self.backfill_daily_status, self.backfill_minute_status,
+            self.daily_master_status, self.backfill_master_status,
         )):
             raise ValueError("invalid summary status")
         if any(type(count) is not int or count < 0 for count in (
             self.backfill_daily_processed, self.backfill_minute_processed,
+            self.backfill_master_processed,
         )):
             raise ValueError("invalid processed count")
         if type(self.budget_exhausted) is not bool:
