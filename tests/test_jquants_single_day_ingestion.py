@@ -135,6 +135,24 @@ def test_master_complete_pages_and_canonical_columns(stores):
     assert RawStoreLedgerState(*stores).state("master", day) == "COMPLETE"
 
 
+def test_daily_and_master_preserve_matching_synthetic_codes(stores):
+    codes = ("123A0", "01230")
+    daily = run(stores, Client([[row(code=code) for code in codes]]))
+    master = run(stores, Client([[master_row(code=code) for code in codes]], "master"),
+                 dataset="master")
+    assert daily.status == master.status == "COMPLETE"
+    assert table(stores, "daily").column("Code").to_pylist() == list(codes)
+    assert table(stores, "master").column("Code").to_pylist() == list(codes)
+
+
+def test_master_observation_without_raw_store_rejects_existing_canonical(stores):
+    from src.domain.jquants_consumer_contract import VERIFY_BROKEN
+    from src.infrastructure.market_data.jquants_canonical_reader import JQuantsCanonicalReader
+
+    run(stores, Client([[master_row()]], "master"), dataset="master")
+    assert JQuantsCanonicalReader(stores[1]).observe("master", DAY).verify_error == VERIFY_BROKEN
+
+
 @pytest.mark.parametrize("changes", [
     {"Date": "2026-10-19"}, {"ScaleCat": None}, {"Mkt": 111},
     {"Code": "1234"},
@@ -210,6 +228,24 @@ def test_master_failed_attempt_with_unchanged_raw_is_not_complete(stores):
     attempt.write_text(json.dumps({"state": "FAILED"}), encoding="ascii")
     assert RawStoreLedgerState(*stores).state("master", date.fromisoformat(DAY)) == "FAILED"
     assert JQuantsCanonicalReader(stores[1], stores[0]).observe("master", DAY).verify_error == VERIFY_BROKEN
+
+
+def test_master_backfill_state_reports_lock_contention_and_corrupt_attempt(stores):
+    from src.infrastructure.market_data.jquants_canonical_store import JQuantsCanonicalError
+    from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
+    from src.infrastructure.market_data.jquants_raw_store import JQuantsDatasetAlreadyRunningError
+
+    run(stores, Client([[master_row()]], "master"), dataset="master")
+    ledger = RawStoreLedgerState(*stores)
+    day = date.fromisoformat(DAY)
+    with stores[0].ingestion_lock(kind="master", endpoint=ENDPOINTS["master"],
+                                  conditions={"date": DAY}):
+        with pytest.raises(JQuantsDatasetAlreadyRunningError):
+            ledger.state("master", day)
+    attempt = stores[1].directory / "master" / f"date={DAY}" / "ATTEMPT.json"
+    attempt.write_text("{", encoding="ascii")
+    with pytest.raises(JQuantsCanonicalError, match="could not be verified"):
+        ledger.state("master", day)
 
 
 def test_master_read_recovers_after_successful_refresh(stores):

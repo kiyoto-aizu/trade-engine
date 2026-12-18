@@ -5,6 +5,7 @@ from datetime import date
 import re
 
 from src.domain.jquants_backfill_policy import StopReason
+from src.domain.jquants_daily_stop_policy import StopAction
 
 EXIT_SEVERITY = {0: 0, 2: 1, 1: 2, 3: 3}
 STAGES = frozenset({"AUDIT", "CALENDAR", "DAILY", "BACKFILL", "OPS", "INGESTION"})
@@ -40,15 +41,21 @@ def aggregate_exit_codes(codes) -> int:
 
 
 def daily_ready(result, today: date) -> bool:
+    if (
+        result.run_date != today or result.decision.value != "TARGET"
+        or len(result.outcomes) != 2
+        or {item.dataset for item in result.outcomes} != {"daily", "master"}
+    ):
+        return False
+    daily = next(item for item in result.outcomes if item.dataset == "daily")
+    master = next(item for item in result.outcomes if item.dataset == "master")
     return (
-        result.run_date == today and result.decision.value == "TARGET"
-        and {item.dataset for item in result.outcomes} == {"daily", "master"}
-        and len(result.outcomes) == 2
-        and all(
-            item.ran and item.status == "COMPLETE" and item.exit_code == 0
-            and item.verdict == "Go" and not item.not_evaluated
-            for item in result.outcomes
-        )
+        daily.ran and daily.status == "COMPLETE" and daily.exit_code == 0
+        and daily.verdict == "Go" and not daily.not_evaluated
+        and daily.stop_action not in (StopAction.STOP_TODAY, StopAction.HALT_FLAG)
+        and master.stop_action not in (StopAction.STOP_TODAY, StopAction.HALT_FLAG)
+        and master.exit_code != 3
+        and not master.metrics_persistence_failed
     )
 
 

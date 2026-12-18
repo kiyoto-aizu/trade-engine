@@ -25,6 +25,7 @@ py -m src.entrypoints.ingest_jquants_single_day --dataset daily --date 2026-10-2
 - 通常は確定rawを再利用する。rawがなければ遅延生成した既存V2クライアントで取得する。
 - `--refresh`は明示再取得、`--canonical-only`はrawなしなら失敗し、通信もクライアント生成もしない。
 - `master` は raw が COMPLETE でも、対応する canonical が存在しないか raw 世代と一致しない場合、補填計画では失敗として再処理対象にする。raw の内容自体が不正なら再変換も失敗するため、原因を確認し、再取得の承認後に対象日を `--refresh` で再取得する。
+- ページの終端・継続キーとメタデータの整合性検証は `master` だけでなく `daily`・`minute` を含む全 dataset に適用し、不完全な取得を公開しない。
 - 両フラグの同時指定は禁止。日付は実在する`YYYY-MM-DD`のみ。
 - 営業日判定で入力日を置き換えない。空結果の原因は推測しない。
 - APIキーの引数は存在しない。通常の既存設定経路からクライアントに渡す。
@@ -37,7 +38,7 @@ rawは既存ストアの検証済み公開世代を解決して読み、canonica
 
 | 項目 | 方向 | 場所・形式 | 備考 |
 |---|---|---|---|
-| raw | 入力/出力 | 既存rawストア・SQLite台帳 | rawの公開プロトコルは変更しない |
+| raw | 入力/出力 | 既存rawストア・SQLite台帳 | SQLite公開プロトコルは維持し、ページ完全性の検証を全datasetで強化 |
 | canonical世代 | 出力 | `data/jquants/canonical/<daily,minute,master>/date=YYYY-MM-DD/generations/<id>/` | Parquetとmanifest |
 | Parquet | 出力 | `part-00000.parquet` | 全銘柄、固定schema、Zstandard圧縮 |
 | 公開ポインタ | 出力 | 日付partitionの`CURRENT` | 完全検証後に原子的に置換 |
