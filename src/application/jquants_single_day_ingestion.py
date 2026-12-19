@@ -17,6 +17,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from src.application.jquants_metrics_evaluation import safe_codes
+from src.domain.jquants_datasets import ENDPOINTS
 from src.infrastructure.market_data.jquants_canonical_store import (
     JQuantsCanonicalError,
     JQuantsCanonicalStore,
@@ -108,13 +109,13 @@ class JQuantsSingleDayIngestion:
     def run(
         self, *, dataset: str, date: str, refresh: bool = False, canonical_only: bool = False
     ) -> JQuantsIngestionSummary:
-        if dataset not in {"daily", "minute"}:
-            raise ValueError("Dataset must be daily or minute")
+        if dataset not in ENDPOINTS:
+            raise ValueError("Invalid dataset")
         strict_date(date)
         if refresh and canonical_only:
             raise ValueError("Refresh and canonical-only are mutually exclusive")
         summary = JQuantsIngestionSummary(dataset, date)
-        endpoint = f"equities/bars/{dataset}"
+        endpoint = ENDPOINTS[dataset]
         conditions = {"date": date}
         total_start = perf_counter()
         started_tracemalloc = self.measure_peak_memory and not tracemalloc.is_tracing()

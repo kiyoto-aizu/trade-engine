@@ -77,7 +77,8 @@ def _build_ops():
         canonical = scoped.ingestion.canonical_store
         return JQuantsBackfillUseCase(
             JQuantsBackfillPlanner(
-                JQuantsCalendarStore(config.JQUANTS_CALENDAR_DIRECTORY), RawStoreLedgerState(raw),
+                JQuantsCalendarStore(config.JQUANTS_CALENDAR_DIRECTORY),
+                RawStoreLedgerState(raw, canonical),
             ), scoped, state, raw_directory=raw.raw_directory,
             canonical_directory=canonical.directory,
         )

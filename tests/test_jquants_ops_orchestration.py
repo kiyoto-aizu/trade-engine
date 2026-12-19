@@ -45,7 +45,7 @@ def ready():
     return DailyJobResult(DAY, DailyDecision.TARGET, [
         DatasetOutcome(dataset, True, "COMPLETE", exit_code=0, verdict="Go",
                        not_evaluated=(), stop_scope="NONE")
-        for dataset in ("daily",)
+        for dataset in ("daily", "master")
     ])
 
 
@@ -99,7 +99,7 @@ def test_order_single_lock_calendar_contract_and_no_refresh(tmp_path):
 
 
 @pytest.mark.parametrize("scheduled", [False, True])
-def test_auto_daily_and_recovery_only_touch_daily_and_preserve_minute(tmp_path, scheduled):
+def test_auto_daily_and_recovery_preserve_minute(tmp_path, scheduled):
     from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
     from src.application.jquants_single_day_ingestion import JQuantsIngestionSummary
 
@@ -149,7 +149,10 @@ def test_auto_daily_and_recovery_only_touch_daily_and_preserve_minute(tmp_path, 
     result = job.run(NOW, scheduled=scheduled)
 
     assert result["exit_code"] == 0
-    assert calls == [("daily", DAY.isoformat()), ("daily", old_day.isoformat())]
+    assert calls == [
+        ("daily", DAY.isoformat()), ("master", DAY.isoformat()),
+        ("daily", old_day.isoformat()),
+    ]
     assert state.review_dates("minute") == {old_day}
     assert all(path.read_bytes() == b"existing minute data" for path in minute_files)
     assert not any(event["dataset"] == "minute" for event in result["events"])
@@ -159,6 +162,7 @@ def test_readiness_rejects_missing_duplicate_or_unexpected_dataset():
     daily = ready()
     assert daily_ready(daily, DAY)
     assert not daily_ready(replace(daily, outcomes=[]), DAY)
+    assert not daily_ready(replace(daily, outcomes=daily.outcomes[:1]), DAY)
     assert not daily_ready(replace(daily, outcomes=daily.outcomes * 2), DAY)
     minute = replace(daily.outcomes[0], dataset="minute")
     assert not daily_ready(replace(daily, outcomes=[minute]), DAY)
@@ -188,8 +192,10 @@ def test_summary_includes_statuses_processed_counts_and_budget(tmp_path):
     assert summary.calendar_status == "COMPLETE"
     assert summary.daily_daily_status == "COMPLETE"
     assert summary.daily_minute_status == "NOT_RUN"
+    assert summary.daily_master_status == "COMPLETE"
     assert summary.backfill_daily_status == "BUDGET_EXHAUSTED"
     assert summary.backfill_minute_status == "NOT_RUN"
+    assert summary.backfill_master_status == "NOT_RUN"
     assert summary.backfill_daily_processed == 2
     assert summary.backfill_minute_processed == 0
     assert summary.budget_exhausted is True
@@ -312,6 +318,75 @@ def test_missing_current_readiness_blocks_backfill(tmp_path, field, value):
     job.run(NOW)
     assert not daily_ready(daily, DAY)
     assert not any(call[0] == "BACKFILL" for call in calls)
+
+
+@pytest.mark.parametrize(("changes", "exit_code"), [
+    ({"verdict": "Hold"}, 0),
+    ({"verdict": "No-Go"}, 0),
+    ({"status": "FAILED", "exit_code": 1, "verdict": "No-Go",
+      "error_category": "QUALITY_ERROR", "stop_action": StopAction.STOP_JOB}, 1),
+])
+def test_master_failure_does_not_block_daily_backfill(tmp_path, changes, exit_code):
+    daily = ready()
+    daily.outcomes[1] = replace(daily.outcomes[1], **changes)
+    job, _, calls = ops(tmp_path, daily=daily)
+    result = job.run(NOW)
+    assert any(call[0] == "BACKFILL" and call[1][0] == "daily" for call in calls)
+    assert result["exit_code"] == exit_code
+    assert any(event["dataset"] == "master" for event in result["events"])
+    assert not any(event["dataset"] == "minute" for event in result["events"])
+
+
+@pytest.mark.parametrize("changes", [
+    {"stop_action": StopAction.STOP_TODAY, "exit_code": 3},
+    {"stop_action": StopAction.HALT_FLAG, "exit_code": 1},
+    {"metrics_persistence_failed": True},
+])
+def test_master_safety_stop_still_blocks_daily_backfill(tmp_path, changes):
+    daily = ready()
+    daily.outcomes[1] = replace(daily.outcomes[1], **changes)
+    job, _, calls = ops(tmp_path, daily=daily)
+    job.run(NOW)
+    assert not any(call[0] == "BACKFILL" for call in calls)
+
+
+def test_master_notification_failure_still_blocks_daily_backfill(tmp_path):
+    daily = ready()
+    daily.outcomes[1] = replace(daily.outcomes[1], verdict="Hold")
+    job, _, calls = ops(tmp_path, daily=daily, notify=False)
+    job.run(NOW)
+    assert not any(call[0] == "BACKFILL" for call in calls)
+
+
+@pytest.mark.parametrize(("category", "backfill_expected", "exit_code"), [
+    ("QUALITY_ERROR", True, 1),
+    ("RATE_LIMIT_ABORTED", False, 3),
+])
+def test_real_daily_job_master_error_respects_backfill_safety(
+    tmp_path, category, backfill_expected, exit_code,
+):
+    from src.application.jquants_single_day_ingestion import JQuantsIngestionSummary
+
+    job, state, calls = ops(tmp_path)
+    class Ingestion:
+        def run(self, *, dataset, date):
+            return JQuantsIngestionSummary(
+                dataset, date, status="COMPLETE" if dataset == "daily" else "FAILED",
+                error_category=None if dataset == "daily" else category,
+            )
+    job.daily_factory = lambda: JQuantsDailyJob(
+        SimpleNamespace(categories=lambda start, end: {DAY: 1}),
+        Ingestion, guard=JQuantsExecutionGuard(state),
+        verify=lambda summary: SimpleNamespace(
+            verdict="Go" if summary.status == "COMPLETE" else "No-Go",
+            reasons=(), not_evaluated=(),
+        ),
+    )
+    result = job.run(NOW)
+    assert any(call[0] == "BACKFILL" for call in calls) is backfill_expected
+    assert result["exit_code"] == exit_code
+    assert any(event["dataset"] == "master" and event["status"] == "FAILED"
+               for event in result["events"])
 
 
 def test_old_go_metrics_are_not_readiness(tmp_path):

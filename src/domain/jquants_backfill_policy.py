@@ -15,7 +15,7 @@ RETRY_NO_GO = 10
 HOLD_BUDGET_FACTOR = 0.5
 HOLD_ELAPSED_RATIO = 0.7
 # Fixed with human approval on 2026-10-25 (doc 18 §4).
-ELAPSED_LIMIT_SECONDS = {"daily": 60.0, "minute": 600.0}
+ELAPSED_LIMIT_SECONDS = {"daily": 60.0, "minute": 600.0, "master": 60.0}
 DAILY_BUDGET_SECONDS = 2 * 60 * 60
 
 

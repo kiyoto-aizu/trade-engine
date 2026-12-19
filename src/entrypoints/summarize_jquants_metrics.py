@@ -36,6 +36,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="Wall-clock seconds allowed for a daily run")
     parser.add_argument("--minute-elapsed-limit", type=_positive_finite, default=None,
                         help="Wall-clock seconds allowed for a minute run")
+    parser.add_argument("--master-elapsed-limit", type=_positive_finite, default=None,
+                        help="Wall-clock seconds allowed for a master run")
     parser.add_argument("--fail-on-no-go", action="store_true",
                         help="Exit with 3 when the latest run of any dataset/date is No-Go")
     args = parser.parse_args(argv)
@@ -51,6 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         {
             "daily": JQuantsGoThresholds(elapsed_limit_seconds=args.daily_elapsed_limit),
             "minute": JQuantsGoThresholds(elapsed_limit_seconds=args.minute_elapsed_limit),
+            "master": JQuantsGoThresholds(elapsed_limit_seconds=args.master_elapsed_limit),
         },
     )
     Path(args.output).parent.mkdir(parents=True, exist_ok=True)

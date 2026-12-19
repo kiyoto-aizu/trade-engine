@@ -18,7 +18,7 @@ SCAN_DIRS = (ROOT / "src", ROOT / "scripts")
 _PRICES = [(name, pa.float64(), True) for name in ("O", "H", "L", "C", "Vo", "Va")]
 
 # 版ごとの固定表。意図してschemaを変えるときは、SCHEMA_VERSIONを上げて新しい版の表を追加する。
-# 旧版の表は消さない（消すと差分に出る）。同じ版の中身を変えてはいけない。
+# 旧版の表は消さず、既存datasetの列は変更しない。新datasetは同じ版に追加できる。
 EXPECTED_COLUMNS_BY_VERSION = {
     "1": {
         "daily": [("Code", pa.string(), False), ("Date", pa.date32(), False), *_PRICES,
@@ -27,6 +27,9 @@ EXPECTED_COLUMNS_BY_VERSION = {
                   ("UL", pa.int8(), True), ("LL", pa.int8(), True)],
         "minute": [("Code", pa.string(), False), ("Date", pa.date32(), False),
                    ("Time", pa.timestamp("us", tz="Asia/Tokyo"), False), *_PRICES],
+        "master": [("Code", pa.string(), False), ("Date", pa.date32(), False),
+                   *[(name, pa.string(), False)
+                     for name in ("ScaleCat", "Mkt", "ProdCat", "S17", "S33", "Mrgn")]],
     },
 }
 
@@ -39,7 +42,7 @@ FORBIDDEN_FOR_JQUANTS = ("yahoo", "yfinance", "backtest", "report_publication",
 # jquants側が読んでよい、名前にjquantsを含まない共有モジュール（接頭辞）。
 JQUANTS_MAY_IMPORT_SHARED = ("src.config", "src.infrastructure.notification.slack_notify")
 # 接続層を追加するときは、そのモジュールのパス（ROOTからの相対）をここへ1つだけ加える（レビュー対象）。
-CONNECTION_LAYER_ALLOWED: set[str] = set()
+CONNECTION_LAYER_ALLOWED: set[str] = {"src/application/swing/market_input.py"}
 DYNAMIC_IMPORT_NAMES = {"import_module", "__import__"}
 MARKET_DATA_PACKAGE = ["src", "infrastructure", "market_data"]
 

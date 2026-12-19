@@ -12,6 +12,7 @@ from enum import StrEnum
 CONTRACT_YEARS: dict[str, int] = {
     "daily": 5,
     "minute": 2,
+    "master": 5,
 }
 
 

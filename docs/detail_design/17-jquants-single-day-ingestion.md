@@ -24,6 +24,8 @@ py -m src.entrypoints.ingest_jquants_single_day --dataset daily --date 2026-10-2
 
 - 通常は確定rawを再利用する。rawがなければ遅延生成した既存V2クライアントで取得する。
 - `--refresh`は明示再取得、`--canonical-only`はrawなしなら失敗し、通信もクライアント生成もしない。
+- `master` は raw が COMPLETE でも、対応する canonical が存在しないか raw 世代と一致しない場合、補填計画では失敗として再処理対象にする。raw の内容自体が不正なら再変換も失敗するため、原因を確認し、再取得の承認後に対象日を `--refresh` で再取得する。
+- ページの終端・継続キーとメタデータの整合性検証は `master` だけでなく `daily`・`minute` を含む全 dataset に適用し、不完全な取得を公開しない。
 - 両フラグの同時指定は禁止。日付は実在する`YYYY-MM-DD`のみ。
 - 営業日判定で入力日を置き換えない。空結果の原因は推測しない。
 - APIキーの引数は存在しない。通常の既存設定経路からクライアントに渡す。
@@ -36,8 +38,8 @@ rawは既存ストアの検証済み公開世代を解決して読み、canonica
 
 | 項目 | 方向 | 場所・形式 | 備考 |
 |---|---|---|---|
-| raw | 入力/出力 | 既存rawストア・SQLite台帳 | rawの公開プロトコルは変更しない |
-| canonical世代 | 出力 | `data/jquants/canonical/<daily,minute>/date=YYYY-MM-DD/generations/<id>/` | Parquetとmanifest |
+| raw | 入力/出力 | 既存rawストア・SQLite台帳 | SQLite公開プロトコルは維持し、ページ完全性の検証を全datasetで強化 |
+| canonical世代 | 出力 | `data/jquants/canonical/<daily,minute,master>/date=YYYY-MM-DD/generations/<id>/` | Parquetとmanifest |
 | Parquet | 出力 | `part-00000.parquet` | 全銘柄、固定schema、Zstandard圧縮 |
 | 公開ポインタ | 出力 | 日付partitionの`CURRENT` | 完全検証後に原子的に置換 |
 | 変換試行 | 出力 | 日付partitionの`ATTEMPT.json` | `RUNNING` / `FAILED` / `VALIDATED` |
@@ -88,6 +90,13 @@ canonicalストアを直接使う場合も`ingestion_lock()`内で呼ぶこと�
 
 API名をそのまま列名に使用し、推測した別名・型の自動吸収は行わない。
 以下はプロンプトを実装契約とした厳格なschemaであり、公式ページで独立確認済みという意味ではない。
+
+公式の[上場銘柄一覧仕様](https://jpx-jquants.com/ja/spec/eq-master)で
+`equities/master` と列名を確認した。`Code, Date, ScaleCat, Mkt, ProdCat,
+S17, S33, Mrgn` のみを canonical に保存し、名称は raw に残す。
+各文字列は欠落・null・空文字を品質エラーとして扱う（公式に全項目の非nullを保証するという意味ではない）。
+対象日と `Date` の不一致、ページ未完了は公開しない。
+既存 daily/minute の列と変換は変更せず、新 dataset の初版を schema v1 として追加する。
 
 | 列 | Arrow型 | null | 検証・精度 |
 |---|---|---|---|

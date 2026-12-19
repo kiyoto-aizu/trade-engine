@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import builtins
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import pytest
@@ -172,6 +173,25 @@ def test_later_page_failure_is_partial_and_never_published(tmp_path):
         kind="daily", endpoint=ENDPOINT, conditions=CONDITIONS
     ) is None
     assert list((tmp_path / "raw" / "staging" / dataset_id).rglob("pages.jsonl"))
+
+
+@pytest.mark.parametrize("case", ["truncated", "extra", "missing_key", "unexpected_key"])
+def test_daily_incomplete_or_inconsistent_pagination_keeps_previous_publication(tmp_path, case):
+    store = _store(tmp_path)
+    first = _capture(store, FakeClient([_page(1, [{"Code": "123A0"}])]))
+    if case == "truncated":
+        pages = [_page(1, [{"Code": "99990"}], next_key=PAGE_KEY)]
+    elif case == "extra":
+        pages = [_page(1, [{"Code": "99990"}]), _page(2, [{"Code": "88880"}])]
+    else:
+        page = _page(1, [{"Code": "99990"}], next_key=PAGE_KEY if case == "unexpected_key" else None)
+        pages = [replace(page, metadata=replace(
+            page.metadata, has_next_page=case == "missing_key",
+        ))]
+    with pytest.raises(JQuantsRawValidationError):
+        _capture(store, FakeClient(pages))
+    current = store.get_current_manifest(kind="daily", endpoint=ENDPOINT, conditions=CONDITIONS)
+    assert current["generation_id"] == first.content_sha256
 
 
 def test_partial_run_can_be_retried_and_completed(tmp_path):

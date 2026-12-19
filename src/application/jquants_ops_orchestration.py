@@ -180,7 +180,11 @@ class JQuantsOpsOrchestration:
             self.reporter.emit(daily_event, notify=notify)
             if notification_failed:
                 self.reporter._failure(daily_event, "SLACK_NOTIFY_FAILED")
-        if not daily_ready(daily, today) or self.reporter.exit_code:
+        reporting_failed = any(
+            event.event_id in ("LOCAL_EVENT_FAILED", "SLACK_NOTIFY_FAILED", "RATE_LIMIT_ABORTED")
+            for event in self.reporter.events
+        )
+        if not daily_ready(daily, today) or reporting_failed:
             self._skip_after("DAILY", now, "DAILY_NOT_READY", scheduled)
             return
         self.current_stage = "BACKFILL"

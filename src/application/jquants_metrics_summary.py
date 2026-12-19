@@ -24,7 +24,7 @@ from src.application.jquants_metrics_evaluation import (
     stage_breakdown,
 )
 
-DATASETS = frozenset({"daily", "minute"})
+DATASETS = frozenset({"daily", "minute", "master"})
 _DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 COLUMNS = (

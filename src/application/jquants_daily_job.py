@@ -27,7 +27,7 @@ from src.infrastructure.market_data.jquants_backfill_state import (
     BackfillStateError,
 )
 
-DATASET_ORDER = ("daily",)
+DATASET_ORDER = ("daily", "master")
 _EXIT_SEVERITY = {0: 0, 2: 1, 1: 2, 3: 3}
 
 
@@ -180,6 +180,16 @@ class JQuantsDailyJob:
             if blocked is not None:
                 result.outcomes.append(
                     DatasetOutcome(dataset, ran=False, stop_action=blocked, reason="STOPPED_EARLIER")
+                )
+                continue
+            if dataset == "master" and (
+                not result.outcomes or not result.outcomes[0].ran
+                or result.outcomes[0].status != "COMPLETE"
+                or result.outcomes[0].exit_code != 0
+                or result.outcomes[0].metrics_persistence_failed
+            ):
+                result.outcomes.append(
+                    DatasetOutcome(dataset, ran=False, reason="STOPPED_EARLIER")
                 )
                 continue
             daily_stop = state.daily_stop(dataset, execution_day)

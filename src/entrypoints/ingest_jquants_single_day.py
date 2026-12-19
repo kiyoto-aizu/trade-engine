@@ -39,7 +39,7 @@ def _ingestion(measure_peak_memory: bool) -> JQuantsSingleDayIngestion:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="J-Quants single-day all-symbol ingestion")
-    parser.add_argument("--dataset", choices=("daily", "minute"), required=True)
+    parser.add_argument("--dataset", choices=("daily", "minute", "master"), required=True)
     parser.add_argument("--date", type=_date_argument, required=True)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--refresh", action="store_true")
