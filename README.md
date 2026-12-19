@@ -1,5 +1,7 @@
 # trade-project
 
+> 旧デイトレード方式の定期運用は停止済みです（Issue #82）。以下の旧方式の説明は段階的な整理中で、日次・週次・月次分析、日記、戦略レビューの起動処理は廃止しました。J-Quants の定期取得は継続し、F2 は開発中です。
+
 三菱UFJ eスマート証券の **kabuステーションAPI** と Yahoo Finance を利用した、株式の自動スクリーニング・フィルタリング・取引システムです。
 
 ## 概要
@@ -77,7 +79,7 @@ src/
 └── executor/           取引実行ラッパー
 
 docs/                   ADR、詳細設計、フロー、レビュー、改修タスク
-scripts/                analysis/、common/、ops/、tasks/ に用途別分類
+scripts/                common/、ops/、tasks/ に用途別分類
 references/             kabuステーションAPI仕様書
 tests/                  pytestテスト
 ```

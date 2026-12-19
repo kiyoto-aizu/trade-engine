@@ -9,7 +9,6 @@ from src.application.daily_minute_bar_save_usecase import (
     ZERO,
 )
 from src.domain.models import MinuteBar
-from src.entrypoints import run_daily_analysis
 from src.entrypoints.save_daily_minute_bars import collect_daily_symbols, save_daily_minute_bars
 from src.infrastructure.market_data.get_intraday_bars import IntradayFetchResult
 from src.infrastructure.persistence.parquet_minute_bar_repository import ParquetMinuteBarRepository
@@ -59,7 +58,6 @@ def test_saves_each_symbol_and_records_counts(tmp_path):
     repository = ParquetMinuteBarRepository(tmp_path / "out")
     assert len(repository.load_bars(DAY, "1111")) == 5
     assert result.summary_line() == "分足 2銘柄すべて保存"
-
 
 def test_full_day_is_saved_without_few_bars_flag(tmp_path):
     full = [
@@ -246,39 +244,3 @@ def test_summary_lists_only_anomalous_symbols(tmp_path):
     result = use_case.run(DAY, ["1234", "5678"])
 
     assert result.summary_line() == "分足 2銘柄すべて保存"
-
-
-def test_daily_analysis_continues_and_notifies_when_minute_save_fails(monkeypatch, tmp_path):
-    from tests.test_daily_analysis import _paths
-
-    paths = _paths(tmp_path)
-    notifications = []
-    monkeypatch.setattr(run_daily_analysis, "refresh_cache_with_retries", lambda *a, **k: (True, []))
-    monkeypatch.setattr(run_daily_analysis, "run_daily_safely", lambda *a, **k: True)
-    monkeypatch.setattr(run_daily_analysis, "_load_daily_report", lambda *a: None)
-    monkeypatch.setattr(run_daily_analysis, "create_daily_analyzer", lambda: None)
-    monkeypatch.setattr(run_daily_analysis, "notify_analysis", notifications.append)
-    monkeypatch.setattr(run_daily_analysis, "run_price_band_checks", lambda *a, **k: None)
-    monkeypatch.setattr(run_daily_analysis, "load_trend_check", lambda *a, **k: None)
-    monkeypatch.setattr(run_daily_analysis, "resolve_no_trade_reason", lambda *a: None)
-    monkeypatch.setattr(run_daily_analysis, "TrendCheckRepository", lambda *_: None)
-    _write_filtering(tmp_path, ["1111"])
-
-    def fetch_fails(symbol, days):
-        raise RuntimeError("yahoo down")
-
-    monkeypatch.setattr(
-        run_daily_analysis,
-        "save_daily_minute_bars",
-        lambda trade_date, **kw: save_daily_minute_bars(
-            trade_date, fetch_bars=fetch_fails, interval_seconds=0, retries=0, sleeper=lambda _: None, **kw
-        ),
-    )
-
-    success = run_daily_analysis.run_daily_analysis(
-        DAY, paths=paths, database_file=tmp_path / "t.sqlite3", now=AFTER_CLOSE, sleeper=lambda _: None
-    )
-
-    assert success is True
-    assert len(notifications) == 1
-    assert "・分足: 0/1銘柄保存、0本: 1111" in notifications[0]

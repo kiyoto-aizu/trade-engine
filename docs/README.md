@@ -35,8 +35,8 @@
 | ADX分析 | `run_adx_analysis.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
 | ATR比率分析 | `run_atr_ratio_analysis.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
 | バックテスト | `run_backtest.py` | [05 バックテスト](./detail_design/05-backtest-design.md) | 4章 | 現行 |
-| 日次分析 | `run_daily_analysis.py` | [08 日次分析](./detail_design/08-daily-analysis-design.md)、[03b 価格帯別トレンド答え合わせ](./detail_design/03b-price-band-trend-check.md) | 4章 | 現行 |
-| 日次日記 | `run_daily_diary.py` | [11 日次日記](./detail_design/11-daily-diary-design.md) | 4章 | 現行 |
+| 日次分析 | 廃止 | [08 日次分析](./detail_design/08-daily-analysis-design.md)、[03b 価格帯別トレンド答え合わせ](./detail_design/03b-price-band-trend-check.md) | 4章 | 廃止 |
+| 日次日記 | 廃止 | [11 日次日記](./detail_design/11-daily-diary-design.md) | 4章 | 廃止 |
 | J-Quants V2取得クライアント | 後続取得処理から利用 | [15 J-Quants V2取得クライアント](./detail_design/15-jquants-v2-client.md) | 4章 | 一部未反映 |
 | J-Quants raw・取得台帳 | 後続取得処理から利用 | [16 J-Quants raw・取得台帳・確定](./detail_design/16-jquants-raw-ledger.md) | 4章 | 一部未反映 |
 | J-Quants 指定日の全銘柄取得・canonical | `ingest_jquants_single_day.py` | [17 指定日取得とcanonical](./detail_design/17-jquants-single-day-ingestion.md) | 4章 | 一部未反映 |
@@ -48,14 +48,14 @@
 | 市場レジーム分析 | `run_market_regime.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
 | 市場ボラティリティ分析 | `run_market_volatility_analysis.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
 | 分足バックフィル | `run_minute_backfill.py` | [04 分足バックフィル](./detail_design/04-minute-bar-backfill-design.md) | 4章 | 一部未反映 |
-| 月次分析 | `run_monthly_analysis.py` | [09 週次・月次分析](./detail_design/09-weekly-monthly-analysis-design.md) | 4章 | 現行 |
+| 月次分析 | 廃止 | [09 週次・月次分析](./detail_design/09-weekly-monthly-analysis-design.md) | 4章 | 廃止 |
 | スクリーニング | `run_screening.py` | [01 スクリーニング](./detail_design/01-screening-design.md) | 4章 | 現行 |
-| 戦略レビュー | `run_strategy_review.py` | [12 戦略レビュー](./detail_design/12-strategy-review-design.md) | 4章 | 現行 |
+| 戦略レビュー | 廃止 | [12 戦略レビュー](./detail_design/12-strategy-review-design.md) | 4章 | 廃止 |
 | F2スイング戦略（シグナル・ペーパー・バックテスト） | `run_swing_evening.py`・`run_swing_backtest.py`（未実装） | [20 F2スイング戦略](./detail_design/20-swing-f2-strategy-design.md)、[ADR-0009](./adr/0009-swing-strategy-separate-engine.md) | 4章 | 構想中 |
 | 取引ループ | `run_trading.py` | [03 取引ループ](./detail_design/03-trading-loop-design.md) | 4章 | 現行 |
 | トレンドチェック | `run_trend_check.py` | [08 日次分析](./detail_design/08-daily-analysis-design.md) | 4章 | 現行 |
 | VIX分析 | `run_vix_analysis.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
-| 週次分析 | `run_weekly_analysis.py` | [09 週次・月次分析](./detail_design/09-weekly-monthly-analysis-design.md) | 4章 | 現行 |
+| 週次分析 | 廃止 | [09 週次・月次分析](./detail_design/09-weekly-monthly-analysis-design.md) | 4章 | 廃止 |
 | 日足キャッシュ更新 | `update_daily_bar_cache.py` | [08 日次分析](./detail_design/08-daily-analysis-design.md) | 4章 | 現行 |
 | Slack通知の出し分け・開始通知の傾向文 | 複数entrypoints | [13 通知](./detail_design/13-notification-design.md) | 4・5章 | 現行 |
 | LLM連携 | 日次・週次・月次分析、バックテスト、日記、戦略レビュー、通知例外分析 | [07 LLM連携](./detail_design/07-llm-integration-design.md) | 4章 | 現行 |

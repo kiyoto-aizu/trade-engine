@@ -1,6 +1,5 @@
 from datetime import date
 
-import src.entrypoints.run_daily_analysis as daily_entry
 from src.api import request_handler
 from src.application.index_minute_bar_save_usecase import IndexMinuteBarSaveUseCase
 from src.domain.models import MinuteBar
@@ -81,13 +80,3 @@ def test_usecase_records_failure_reason_without_raising(tmp_path):
     assert first.failures == ["2026-10-09〜2026-10-09: NO_RESPONSE"]
     assert second.failures == ["2026-10-09〜2026-10-09: EXCEPTION:RuntimeError"]
     assert first.saved_counts == {}
-
-
-def test_daily_analysis_main_saves_index_bars_and_survives_failures(monkeypatch):
-    saved = []
-    monkeypatch.setattr(daily_entry, "configure_logging", lambda: None)
-    monkeypatch.setattr(daily_entry, "run_daily_analysis", lambda target: True)
-    monkeypatch.setattr(daily_entry, "save_index_minute_bars", lambda start, end: saved.append((start, end)))
-
-    assert daily_entry.main(["--date", "2026-10-09"]) == 0
-    assert saved == [(date(2026, 10, 9), date(2026, 10, 9))]
