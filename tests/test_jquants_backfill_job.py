@@ -115,10 +115,16 @@ def test_master_backfill_uses_existing_budget_and_stop_rules(tmp_path):
 def test_old_state_preserves_audit_and_accepts_master_entries(tmp_path):
     state = JQuantsBackfillStateStore(tmp_path / "state")
     state.mark_review("PERMISSION_403", "daily", START)
+    state.mark_review("PERMISSION_403", "minute", START)
+    assert state.clear_review("minute", START, "PERMISSION_403", TODAY)
     saved = state.load()
     saved["review_clear_audit"].pop("master")
     path = tmp_path / "state" / "backfill_state.json"
     path.write_text(json.dumps(saved), encoding="utf-8")
+    old_contents = path.read_bytes()
+    loaded = state.load()
+    assert loaded["review_clear_audit"] == {**saved["review_clear_audit"], "master": []}
+    assert path.read_bytes() == old_contents
     state.mark_review("PERMISSION_403", "master", START)
     assert state.review_dates("daily") == {START}
     assert state.review_dates("master") == {START}
