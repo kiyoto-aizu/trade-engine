@@ -17,7 +17,7 @@
 | チャンネル | 主な用途 | 実装上の例 |
 |---|---|---|
 | `daily` | 定型の日次処理結果、取引開始・中間報告、注文・取引関連の運用通知 | `run_screening.py`、`run_filtering.py`、`run_trading.py` |
-| `analysis` | バックテスト、分足バックフィル等（旧方式は定期実行停止済み） | `run_backtest.py` |
+| `analysis` | 分足バックフィル等（旧方式は定期実行停止済み） | `run_minute_backfill.py` |
 | `critical` | 即時確認が必要な異常・緊急事象、ライフサイクル通知の異常終了 | `notify_critical()` 呼出箇所、`process_notification()` |
 
 結果通知は主に `format_result_notification()` が「業務」「機能」「概要」「詳細」の見出しで組み立てる。各entrypointで `notify_lifecycle=False` を指定する場合、開始・終了の個別通知ではなく、機能固有の結果通知に依存する。
@@ -96,7 +96,6 @@ flowchart TD
 | `src/entrypoints/run_daily_analysis.py` | entrypoints | 日次分析結果を `analysis` に通知 |
 | `src/entrypoints/run_weekly_analysis.py` | entrypoints | 週次分析結果を `analysis` に通知 |
 | `src/entrypoints/run_monthly_analysis.py` | entrypoints | 月次分析結果を `analysis` に通知 |
-| `src/entrypoints/run_backtest.py` | entrypoints | バックテスト結果を `analysis` に通知 |
 | `src/config/config.py` | config | Slack Webhook設定と取引中間報告時刻 |
 
 ## 7. 異常系・失敗時の動き

@@ -1,6 +1,6 @@
 # 詳細設計書 07 LLM連携
 
-> 注: 日次・週次・月次分析、日記、戦略レビューの起動処理は Issue #82 で廃止。これらに関する記述は履歴であり、現行の実装ではない。
+> 注: 日次・週次・月次分析、旧バックテスト、日記、戦略レビューの起動処理は Issue #82 で廃止。これらに関する記述は履歴であり、現行の実装ではない。
 
 > 状態: 現行    最終更新: 2026-10-08
 > 起動: `src/entrypoints/run_daily_analysis.py`、`run_weekly_analysis.py`、`run_monthly_analysis.py`、`run_backtest.py`、`run_daily_diary.py`、`run_strategy_review.py`、各 `process_notification()` 利用箇所    関連: [詳細設計テンプレート](./_template.md)、[バックテスト設計](./05-backtest-design.md)、[通知設計](../architecture/notifications.md)、[設定項目](../reference/config-reference.md)

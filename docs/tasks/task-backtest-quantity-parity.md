@@ -1,9 +1,11 @@
 # 改修タスク: バックテストの数量計算を本番の予算配分ロジックに合わせる（Issue 3）
 
+> 旧方式の作業記録です。対象のバックテストCLIは Issue #82 で廃止済みのため、以下の実行手順は使用できません。
+
 - 起票日: 2026-09-18
 - 対象: `src/application/backtest_usecase.py`（`simulate_timeseries_backtest`）, `src/entrypoints/run_backtest.py`, `tests/test_backtest.py`
 - 関連設計書: `docs/detail_design/05-backtest-design.md` 5節「本番ロジックとの整合性（既知の乖離）」
-- ステータス: **対応済み（要レビュー・要マージ）**
+- 当時のステータス: **対応済み（要レビュー・要マージ）**
 
 ## 問題
 

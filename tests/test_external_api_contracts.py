@@ -382,6 +382,13 @@ def test_market_workflow_lock_yields_false_when_lock_is_unavailable(monkeypatch)
         execution_lock.LOCK_FILE.unlink(missing_ok=True)
 
 
+def test_calculate_rsi_uses_wilder_smoothing():
+    closes = [100.0] * 16 + [101.0, 100.0, 102.0, 101.0, 103.0, 102.0, 104.0, 103.0, 105.0, 104.0, 106.0, 105.0, 107.0, 106.0]
+    rsi = calculate_rsi(closes, period=14, minimum_closes=30)
+    assert rsi is not None
+    assert 50.0 < rsi < 70.0
+
+
 def test_domain_rules_reject_invalid_data_and_detect_duplicate_orders():
     assert calculate_price_limit([]) is None
     assert calculate_price_limit([100.0, 101.0], period=5) is None

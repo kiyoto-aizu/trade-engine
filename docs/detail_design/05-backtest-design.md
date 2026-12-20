@@ -1,7 +1,9 @@
 # 詳細設計書 05 バックテストエンジン
 
-> 状態: 現行    最終更新: 2026-10-07
-> 起動: `run_backtest.py`    関連: [03 取引ループ](./03-trading-loop-design.md)、[04 分足バックフィル](./04-minute-bar-backfill-design.md)、[ADR-0004](../adr/0004-backtest-production-sizing-default.md)、[ADR-0005](../adr/0005-backtest-explicit-date-range.md)
+> 状態: 廃止（Issue #82）    最終更新: 2026-12-20
+> 起動: 廃止    関連: [03 取引ループ](./03-trading-loop-design.md)、[04 分足バックフィル](./04-minute-bar-backfill-design.md)、[ADR-0004](../adr/0004-backtest-production-sizing-default.md)、[ADR-0005](../adr/0005-backtest-explicit-date-range.md)
+
+> 以下は旧デイトレード方式の記録です。F2のバックテストは別途実装予定です。
 
 対象: 過去データを用いてトレードロジックを疑似的に時間進行させ、損益・勝率・ドローダウン等を評価する機能。
 担当ユースケース: `application/backtest_usecase.py`
@@ -207,7 +209,7 @@ flowchart TD
 
 ## 10. 未決・既知の課題
 
-- **entrypoint例外の期限**: 旧ヒストリカル再生の検証CLIは Issue #82 で廃止。`run_backtest.py`は旧エンジンCLIとして後続の整理対象とする。方針は[coding-guidelines.md §5](../architecture/coding-guidelines.md)を参照。
+- **entrypoint例外の期限**: 旧ヒストリカル再生の検証CLIと旧バックテストCLIは Issue #82 で廃止。方針は[coding-guidelines.md §5](../architecture/coding-guidelines.md)を参照。
 - **entrypointの実行調整**: `run_backtest.py`は引数解析、依存オブジェクトの組み立て、バックテスト呼び出し、結果通知に限定する。Yahoo Finance取得、入力ファイル読み込み、結果比較・保存は6章のinfrastructure/applicationモジュールが担当する。
 - **`simulate_backtest`と`simulate_timeseries_backtest`のロジック重複**: 約定価格計算・ATR評価・シグナル判定など多くの処理が両関数にほぼ同じ形で存在する。2章の通り本線は`simulate_timeseries_backtest`なので、`simulate_backtest`を薄いラッパー（内部で`daily_symbols`を全期間固定で組み立てて`simulate_timeseries_backtest`を呼ぶ形）に置き換えられないか、次回リファクタリング時に検討する。
 - **CLI比較実行の重複**: `--compare-atr`等のCLI比較と`backtest_usecase.py`の`compare_*_backtest()`は別経路でA/Bテストを組み立てている。将来どちらかに統一したい。

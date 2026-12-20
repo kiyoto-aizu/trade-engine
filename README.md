@@ -123,17 +123,17 @@ data/
 | パス | 保存内容 | 利用する処理・目的 |
 | --- | --- | --- |
 | `data/analysis/` | ADX、ATR比率、市場ボラティリティ、VIXなど | 分析結果と取引前の市場レジーム判定を確認します。 |
-| `data/backtest/latest/`、`runs/`、`comparisons/`、`fixtures/` | 最新結果、日時付き履歴、比較結果、固定入力 | 売買ルール変更後の比較と週次・月次レポートの集計に使います。 |
-| `data/filtering/` | 日付別の抽出銘柄と出来高急騰率など | 当日の取引対象を決定し、時系列バックテストでその日の対象銘柄を再現するために使います。 |
+| `data/backtest/latest/`、`runs/`、`comparisons/`、`fixtures/` | 旧バックテストの結果、比較結果、固定入力 | 旧方式の記録です。バックテストと週次・月次分析は廃止済みです。 |
+| `data/filtering/` | 日付別の抽出銘柄と出来高急騰率など | 当日の取引対象の決定に使います。旧バックテストの入力としても使われていました。 |
 | `data/logs/{application,tests,jobs}/<YYYYMM>/` | 月別のアプリ、pytest、バッチ標準エラーログ | 当月・先月をローカルに保持し、2か月前以前は検証後に `D:\logs\<種類>\<YYYYMM>.zip` へアーカイブします。 |
 | `data/minute_bars/` | 日付・銘柄ごとのJSON形式の分足データ | 既存のJSON分足データを保管・参照する互換用フォルダです。新規保存はParquet形式を使います。 |
-| `data/minute_bars_parquet/` | 銘柄・日付単位のParquet形式の分足データ | 分足バックテストの価格系列として読み込み、分足バックフィルの出力先として使います。 |
+| `data/minute_bars_parquet/` | 銘柄・日付単位のParquet形式の分足データ | 分足バックフィルの出力先です。旧バックテストにも使われていました。 |
 | `data/notes/operations/`、`diary/` | 手動の運用メモ、生成日記 | 日々の作業・検証記録と日記作成に使います。 |
 | `data/regulation/` | `historical_regulations.csv` | 過去日スクリーニング時に、その日時点で除外すべき規制銘柄を判定するために使います。 |
 | `data/reports/daily/`、`weekly/`、`monthly/` | 取引日報、週次・月次の集計結果 | LINE通知の記録を残し、定期分析と日記作成の集計元として使います。 |
 | `data/reports/diagnose_unsold/` | 保有銘柄の売却状況の診断結果 | 売却されない原因を調査したMarkdown/JSONレポートを保存します。 |
 | `data/screening/` | 日付別のランキング候補 | 翌営業日のフィルタリングの入力と、過去条件を用いた検証の候補集合として使います。 |
-| `data/state/` | 判定イベントSQLite、LLMエラー状態 | 取引・バックテストの判定記録と分析状態を保持します。 |
+| `data/state/` | 判定イベントSQLite、LLMエラー状態 | 取引の判定記録と分析状態を保持します。旧バックテストの判定記録も含みます。 |
 | `data/trading/` | 注文履歴、ペーパートレード口座状態、非常停止フラグ | 重複注文を防ぎ、口座状態と安全停止状態を再起動後も保持します。 |
 | `data/universe/` | `listed_securities.csv` | 過去日時点で上場していた銘柄だけを対象に、日足ベースのランキングを再計算するために使います。 |
 
@@ -358,27 +358,7 @@ Windowsの計画実行では、スクリーニング・フィルタリングと�
 
 ### 4. バックテスト
 
-日付ごとのフィルタリング結果を時系列に再生し、その日に選ばれた銘柄だけを対象にバックテストします。過去の銘柄を未来の日付へ持ち越さないため、実運用に近い評価になります。価格データはYahoo Financeから取得し、直近730日（約2年）分のフィルタリング結果を対象にします。通常の週次確認は2年、売買ルールや設定を変更したときは3〜5年を再検証の目安にします。
-
-```
-.\scripts\tasks\run_backtest.ps1
-```
-
-結果は最新結果として `data/backtest/latest/latest_timeseries.json` に保存され、日時付き履歴は `data/backtest/runs/latest_timeseries_YYYYMMDD_HHMMSS_ffffff.json` に保存されます。LINE設定がある場合は、対象期間・総損益・勝率・取引数・最大ドローダウン・最終保有数のサマリーと、LLMによる参考評価（有効時）も通知します。LLM評価は投資判断やロジック変更の指示ではなく、統計の解釈・不確実性・追加確認事項を扱います。詳細な取引履歴はJSONで確認できます。毎週土曜08:00に自動実行するタスクは、初回のみ次で登録します。
-
-バックテストは既定で片道手数料0.055%、成行スリッページ5bps、1バーの執行遅延を反映します。成行は遅延後の観測価格に対し、買いは上振れ・売りは下振れで約定させます。指値はkabuステーションAPIの `FrontOrderType=20` に対応する想定として、シグナル時価格で約定し成行スリッページは加えません。分足がない日足再生では遅延は次の終値、分足再生では次の分足価格を使います。手数料プランと実運用の約定履歴に合わせる場合は、`BACKTEST_FEE_RATE`、`BACKTEST_MARKET_SLIPPAGE_BPS`、`BACKTEST_EXECUTION_DELAY_BARS`、`BACKTEST_ORDER_TYPE` を環境変数で上書きするか、`--fee`、`--market-slippage-bps`、`--execution-delay-bars`、`--order-type` を指定します。
-
-```
-.\scripts\tasks\register_backtest_task.ps1
-```
-
-登録内容の確認、手動起動、削除は次のとおりです。
-
-```
-Get-ScheduledTask -TaskName trade-engine-backtest
-Start-ScheduledTask -TaskName trade-engine-backtest
-.\scripts\tasks\register_backtest_task.ps1 -Remove
-```
+旧デイトレード方式のバックテストは Issue #82 で廃止しました。F2のバックテストは別途実装予定です。過去の結果データは変更しません。
 
 ### 5. 月次総合分析
 
@@ -394,8 +374,6 @@ Issue #82 で廃止しました。定期実行と手動実行はできません�
 
 旧方式では毎朝07:00に予定を通知し、18:00に実行結果を確認していました。通知対象日の判定には `src/config/task_schedule.py` を使用します。
 
-従来の固定銘柄による検証を行う場合は、`run_backtest.py` に `--symbols` と `--history` を指定します。
-
 ## 取引フロー
 
 ```text
@@ -410,9 +388,6 @@ Issue #82 で廃止しました。定期実行と手動実行はできません�
        |
 15:30
   取引終了 -> 最終状態を通知
-                      |
-平日16:30
-       直近90日の日次フィルタリング結果 -> 時系列バックテスト
 ```
 
 ## 設計書
