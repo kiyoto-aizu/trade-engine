@@ -230,6 +230,11 @@ class PaperSessionSteps:
         initial = self._state.initial_phase_day
         if day < created_day or (latest is not None and day < latest) or (initial is not None and day < initial):
             raise ValueError("paper cancellation day is out of order")
+        if (
+            (latest == day and self._broker.is_stage_processed(day, PaperStage.OPEN))
+            or (details.planned_phase is Phase.EVENING and (day == created_day or day == initial))
+        ):
+            raise ValueError("paper cancellation phase is out of order")
         if details.target_day < day:
             raise ValueError("paper buy requires catch-up before cancellation")
         if stop_reason(self.stop_state(), symbol, Operation.CANCEL_BUY) is not None:
