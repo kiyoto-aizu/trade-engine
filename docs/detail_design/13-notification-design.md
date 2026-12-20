@@ -3,6 +3,8 @@
 > 状態: 現行    最終更新: 2026-10-08
 > 起動: 各業務entrypointから `notify_daily()`、`notify_analysis()`、`notify_critical()`、`process_notification()` を呼出し    関連: [詳細設計テンプレート](./_template.md)、[通知運用概要](../architecture/notifications.md)、[実行スケジュール](../architecture/schedule.md)、[設定項目](../reference/config-reference.md)
 
+> 共通通知基盤は残しますが、日次・週次・月次分析からの通知は Issue #82 で廃止しました。旧方式のその他の通知例は段階的に整理します。
+
 ## 1. 概要
 
 通知はSlack Incoming Webhookを通じ、通常の日次運用、分析・振り返り、緊急事象を3系統に振り分ける。共通整形関数と送信関数は `src/infrastructure/notification/slack_notify.py` にある。
@@ -15,7 +17,7 @@
 | チャンネル | 主な用途 | 実装上の例 |
 |---|---|---|
 | `daily` | 定型の日次処理結果、取引開始・中間報告、注文・取引関連の運用通知 | `run_screening.py`、`run_filtering.py`、`run_trading.py` |
-| `analysis` | 日次・週次・月次レビュー、バックテスト、分足バックフィル等 | `run_daily_analysis.py`、`run_weekly_analysis.py`、`run_monthly_analysis.py`、`run_backtest.py` |
+| `analysis` | バックテスト、分足バックフィル等（旧方式は定期実行停止済み） | `run_backtest.py` |
 | `critical` | 即時確認が必要な異常・緊急事象、ライフサイクル通知の異常終了 | `notify_critical()` 呼出箇所、`process_notification()` |
 
 結果通知は主に `format_result_notification()` が「業務」「機能」「概要」「詳細」の見出しで組み立てる。各entrypointで `notify_lifecycle=False` を指定する場合、開始・終了の個別通知ではなく、機能固有の結果通知に依存する。
