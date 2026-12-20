@@ -19,7 +19,7 @@
 
 ## 今回対象外の保存呼び出し元
 
-- 小=`error_analyzer._persist`(重複抑止状態の欠落のみ)、`run_daily_diary`(context欠落)、`backtest_v2_multi_day_check`(検証用の出力)。大に該当するものはない。
+- 小=`error_analyzer._persist`(重複抑止状態の欠落のみ)、`run_daily_diary`(context欠落)、`backtest_v2_multi_day_check`(検証用の出力、Issue #82 で廃止済み)。大に該当するものはない。
 
 ## 背景
 
