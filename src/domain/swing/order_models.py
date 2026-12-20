@@ -7,6 +7,8 @@ from datetime import date
 from decimal import Decimal
 from enum import IntEnum, StrEnum
 
+from src.domain.swing.order_reject_reasons import RejectCategory
+
 
 class Side(StrEnum):
     BUY = "BUY"
@@ -53,6 +55,7 @@ class SendOutcome(StrEnum):
 class SendResult:
     outcome: SendOutcome
     order_id: str | None = None
+    reject_category: RejectCategory | None = None
 
 
 @dataclass(frozen=True)

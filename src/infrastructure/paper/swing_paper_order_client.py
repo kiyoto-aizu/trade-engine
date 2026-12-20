@@ -10,6 +10,8 @@ from decimal import Decimal, localcontext
 from src.domain.swing.journal_replay import IntentSnapshot
 from src.domain.swing.models import DailyBar, EXACT_DECIMAL_CONTEXT
 from src.domain.swing.order_models import OrderStatus, OrderType, PaperStage, SendOutcome, SendResult, Side
+from src.domain.swing.order_reject_reasons import RejectCategory
+from src.domain.swing.paper_account_events import account_event
 from src.domain.swing.shadow_position import ShadowPosition
 from src.domain.swing.tick_size import TickGroup
 from src.domain.swing.trade_comparison import ComparisonResult, compare_paper_trades
@@ -47,14 +49,39 @@ class SwingPaperOrderClient:
                 item.trade_id for item in state.shadow_positions
             }
             or len({item.trade_id for item in state.trades}) != len(state.trades)
+            or any(event.sequence != index for index, event in enumerate(state.account_events, start=1))
         ):
             raise ValueError("invalid paper state")
         validate_paper_tracking(state)
         self._state = state
         self._fee_rate = fee_rate
 
+    def _commit_account(self, updated: PaperBrokerState) -> None:
+        event = account_event(
+            sequence=len(self._state.account_events) + 1,
+            cash_before=self._state.cash, cash_after=updated.cash,
+            positions_before={item.symbol: item.quantity for item in self._state.positions},
+            positions_after={item.symbol: item.quantity for item in updated.positions},
+        )
+        if event is not None:
+            updated = replace(updated, account_events=(*self._state.account_events, event))
+        self._state = updated
+
     def snapshot(self) -> PaperBrokerState:
         return self._state
+
+    def is_stage_processed(self, day: date, stage: PaperStage) -> bool:
+        return (day, stage) in self._state.processed_stages
+
+    def latest_prepared_day(self) -> date | None:
+        return max(self._state.prepared_days) if self._state.prepared_days else None
+
+    def required_history_days(self) -> frozenset[date]:
+        days = {position.entry_day for position in self._state.positions}
+        days.update(position.entry_day for position in self._state.shadow_positions)
+        days.update(position.last_processed_day for position in self._state.shadow_positions
+                    if position.last_processed_day is not None)
+        return frozenset(days)
 
     def comparisons(self) -> ComparisonResult:
         return compare_paper_trades(
@@ -80,7 +107,10 @@ class SwingPaperOrderClient:
         ):
             return SendResult(SendOutcome.REJECTED)
         if not self._can_accept(intent):
-            return SendResult(SendOutcome.REJECTED)
+            return SendResult(
+                SendOutcome.REJECTED,
+                reject_category=RejectCategory.INSUFFICIENT_QUANTITY if intent.side is Side.SELL else RejectCategory.OTHER,
+            )
         order_id = f"paper-{self._state.next_order_number:08d}"
         order = PaperOrder(order_id, intent)
         self._state = replace(
@@ -150,25 +180,26 @@ class SwingPaperOrderClient:
     ) -> frozenset[str]:
         """寄付前に権利落ちを反映し、既存注文を失効させる。"""
         previous = self._state
-        self._state = prepare_paper_day(
+        updated = prepare_paper_day(
             previous, day=day, bars=bars, tick_groups=tick_groups, price_limits=price_limits,
         )
-        approximated = self._state.approximated_actions - previous.approximated_actions
+        approximated = updated.approximated_actions - previous.approximated_actions
         affected = {position.trade_id for position in previous.positions
                     if position.trade_id is not None and (position.symbol, day) in approximated}
-        self._state = replace(
-            self._state,
+        updated = replace(
+            updated,
             trades=tuple(
                 replace(
                     trade,
                     unmanaged_days=trade.unmanaged_days | {day}
-                    if trade.closed_on is None and trade.symbol in self._state.manual_symbols
+                    if trade.closed_on is None and trade.symbol in updated.manual_symbols
                     else trade.unmanaged_days,
                     factor_approximated=trade.factor_approximated or trade.trade_id in affected,
                 )
-                for trade in self._state.trades
+                for trade in updated.trades
             ),
         )
+        self._commit_account(updated)
         return self._state.manual_symbols
 
     def record_missed_day(self, day: date) -> None:
@@ -275,4 +306,4 @@ class SwingPaperOrderClient:
                 updated, day=day, bars=bars, business_days=business_days, tick_groups=tick_groups,
                 price_limits=price_limits or {}, fee_rate=self._fee_rate,
             )
-        self._state = updated
+        self._commit_account(updated)

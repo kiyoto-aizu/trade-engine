@@ -435,7 +435,7 @@ stateDiagram-v2
   - 寄付の時点で、上から順に処理する。寄付がない、保有中、100株を買えない候補は飛ばし、枠が埋まるまで約定させる。
   - 数量は、寄付価格から floor(B ÷ (O × 100)) × 100 とする。B は、その時点の現金で計算し直す。
   - 本番とペーパーでは使わない。
-- **追いつき処理（ペーパーのみ）**: 停止していた日を後から処理するときは、ブローカー側で起きることだけを模擬する。具体的には、出してある注文の約定・失効と、分割の調整である。フェーズの処理（順序 1・3・5・7 の発注）は実行しない（5.10 節）。
+- **追いつき処理（ペーパーのみ）**: 停止していた日を後から処理するときは、ブローカー側で起きる出してある注文の約定・失効と分割の調整を模擬する。大引け後の照合・資産評価も行うが、フェーズの処理（順序 1・3・5・7 の発注）は実行しない（5.10 節）。
 - 日足だけでは、場中の値動きの順序、板の厚さ、特別気配、利確指値を出すまでの数分の遅れを再現できない。本番との差は、本番化の前に確認する（10.2 節）。
 
 ### 5.9 バックテストと受け入れ基準
@@ -594,10 +594,11 @@ kabu の注文には、発注側が指定できる注文IDがない。そこで�
 
 | 形態 | 扱い |
 |---|---|
-| ペーパー | 営業日 t を、t の当日（日本時間）に処理した場合だけ「通常の日」とし、5.8 節の全フェーズを模擬する。後日処理する場合は「追いつきの日」とし、出してある注文の約定・失効だけを模擬する。発注するはずだった買付・利確指値・期日決済は `MISSED_PHASE` として記録する。追いつきが終わった後の最初の通常のフェーズで、利確指値の欠落や期日超過を計画し直す。途中の日の日足がなければ、その日で止めて critical 通知する（約定を飛ばして先へ進めない） |
+| ペーパー | 営業日 t を、t の当日（日本時間）に処理した場合だけ「通常の日」とし、5.8 節の全フェーズを模擬する。後日処理する場合は「追いつきの日」とし、出してある注文の約定・失効を模擬し、照合と資産評価を行う。発注するはずだった買付・利確指値・期日決済は `MISSED_PHASE` として記録する。追いつきが終わった後の最初の通常のフェーズで、利確指値の欠落や期日超過を計画し直す。途中の日の日足がなければ、その日で止めて critical 通知する（約定を飛ばして先へ進めない） |
 | 本番 | 次のフェーズで突き合わせてから続行する。寄付を逃した買付は取り消して追いかけない。利確指値が欠けていれば出す。D10 の決済注文がない保有は、当日14:45より前なら不成または引成を出し、それ以降なら翌営業日の日付で出す。いずれも通知する |
 
 - ペーパーでは、「その日の夜の処理がその日のうちに動いたこと」をもって、その日の全フェーズが動いたとみなす（本番の朝・日中のタスクの代わり）。
+- 追いつき日は大引けの模擬後に口座を照合し、各日の資産評価と下落停止だけを時系列に更新する。これは過去の発注フェーズの再実行ではなく、新しい注文や取消を行わない。営業日の列は既存 `BusinessCalendarPort` の正規区分と照合し、開始済みの日より過去には戻らず、前日の大引けと資産評価の記録が済むまで次の日へ進めない。評価待ちを含む資産評価は日付順に再開する。
 - 例: D9 と D10 の夜の処理がどちらも動かず、D11 の夜にまとめて処理した場合。D9 と D10 は追いつきの日になり、D10 の決済注文は出ていないため、D10 の決済は起きない。D11 は通常の日として処理し、D11 の `PRE_OPEN` で不成（後場）を出す。利確価格に届けば利確し、届かなければ大引けで決済する。
 
 ### 5.11 安全機構
@@ -655,6 +656,7 @@ kabu の注文には、発注側が指定できる注文IDがない。そこで�
 | 緊急停止 `EMERGENCY_STOP` | 緊急停止ファイル（下記の2つのどちらか） | 未約定の買付の取消だけ。取消の後、照会で終端になったことを確かめる。売り注文は新しく出さない。出ている売り注文は持ち高を減らすだけなので、取り消さずに残す | ファイルを人間が消す |
 | 全体の凍結 `FREEZE` | 状態の破損・保存失敗、意図ジャーナルの書き込み失敗、二重ガードの不整合、内部にない注文・保有が口座にある（再確認の後。ほかの発注元や、失われた意図の疑い） | 何も送らない（取消を含む）。内部の状態または口座の専有が信頼できないため | 人間が口座を確認した後に `clear-halt` |
 
+- ペーパーは、開始時に正の最高資産を明示し、資産評価済みの日とともに口座・セッションの一体スナップショットに保存する。評価に使える価格がない、または保有が保留中で評価額を信頼できない場合は、その日の現金と保有数量を評価待ちに保存して理由を記録し、新規停止する。ほかの銘柄の決済は続け、価格や保留の復旧後、評価待ちの日を日付順に再評価する。評価待ちがある間は新規停止の解除を許さない。
 - **停止の確認は、送信の直前に毎回行う**。確認するのは、緊急停止ファイルと、状態に記録した停止段階・銘柄の保留である。フェーズの途中でファイルが置かれても、その後の送信は止まる（4.2 節の図の「送信直前の停止確認」）。
 - **緊急停止ファイルは2つで、役割が違う**。どちらかがあれば `EMERGENCY_STOP` になる。
   - `EMERGENCY_STOP_FILE`（既存・旧方式と共通）: すべての系統を止める
@@ -728,17 +730,21 @@ kabu の注文には、発注側が指定できる注文IDがない。そこで�
 | `src/domain/swing/reconciliation.py` | domain | 内部の状態とブローカーの状態を照合し、遷移・不一致・意図の照合結果を返す |
 | `src/domain/swing/fill_simulation.py` | domain | 日足による約定判定と感度の切り替え（5.8 節） |
 | `src/domain/swing/safety.py` | domain | 二重ガードの判定、操作ごとの上限、停止段階ごとに送ってよい注文の判定 |
+| `src/domain/swing/paper_account_events.py` | domain | ペーパー口座の現金・数量の変化を順番どおり一度だけ内部台帳に反映する |
+| `src/domain/swing/corporate_action.py`・`shadow_position.py`・`trade_comparison.py` | domain | ペーパー用の株式イベント、影の保有と実績比較 |
 | `src/application/swing/ports.py` | application | `SwingOrderClientPort`・`SwingMarketDataPort`・`SwingStateRepositoryPort`・`AuditLogPort`・`NotifierPort`・`ClockPort`（Protocol） |
 | `src/application/swing/market_input.py` | application | consumer contract（既存 `JQuantsCanonicalInputUseCase`）で日足・マスタの窓を読み、欠損時は `NO_TRADE` |
 | `src/application/swing/signal_usecase.py` | application | `GenerateSwingSignalUseCase`: 特徴量・比率・候補・シグナル記録 |
 | `src/application/swing/session_usecase.py` | application | `SwingSessionUseCase.run_phase(phase, day)`: 下記のステップを順に呼ぶだけの司令塔 |
 | `src/application/swing/steps/`（`settlement.py`・`entry_planning.py`・`exit_planning.py`・`order_dispatch.py`） | application | フェーズの中の各処理（約定の反映、買付の計画、売りの計画、意図の保存・停止確認・送信） |
+| `src/application/swing/paper_session_models.py`・`paper_session_ports.py`・`steps/paper_*.py` | application | ペーパー用の状態・入出力契約と照合、計画、停止判定の接続 |
 | `src/application/swing/simulated_day.py` | application | ペーパー・バックテスト用に、1日のフェーズと約定模擬を 5.8 節の順で実行する（追いつきの日を含む） |
 | `src/application/swing/backtest_usecase.py` | application | `SwingBacktestUseCase`: 期間の営業日ループ、成績集計、要因分解 |
 | `src/application/swing/notification_format.py` | application | 通知文の作成（コード・価格・金額を含めない） |
 | `src/application/swing/composition.py` | application | 実行形態ごとに依存を組み立てる唯一の場所。二重ガードを通るまで kabu の注文クライアントを生成・import しない |
 | `src/application/swing/reinit_usecase.py` | application | 再初期化の確認と中断再開の制御（PR-5。本番の口座確認は本番アダプタで実装） |
 | `src/infrastructure/paper/swing_paper_order_client.py` | infrastructure | `SwingPaperOrderClient`: `SwingOrderClientPort` の模擬実装。注文台帳と口座を持ち、約定の判定は domain に委ねる |
+| `src/infrastructure/paper/swing_paper_models.py`・`swing_paper_prepare.py`・`swing_paper_fills.py`・`swing_paper_shadow.py`・`swing_paper_trades.py` | infrastructure | 模擬口座の状態、権利落ち・約定反映、影の保有と取引記録 |
 | `src/infrastructure/persistence/swing_state_repository.py` | infrastructure | 状態ファイルの読み書き（既存 `storage.py` を使う） |
 | `src/infrastructure/persistence/swing_intent_journal.py` | infrastructure | 意図ジャーナル（追記専用、通し番号付き、1件ごとに `fsync`）とアーカイブの読み書き。起動時に、意図ごとの記録の列を返す（どれを適用するかの規則は domain の `order_lifecycle` に置く） |
 | `src/infrastructure/persistence/swing_journal_archive.py` | infrastructure | 再初期化時のジャーナル退避・マニフェスト検証（PR-5） |

@@ -8,6 +8,7 @@ from typing import Protocol
 from src.domain.swing.journal_replay import EventType, IntentSnapshot
 from src.domain.swing.models import ReasonCode
 from src.domain.swing.order_models import OrderStatus, SendOutcome, SendResult
+from src.domain.swing.order_reject_reasons import RejectCategory
 
 
 class DispatchFrozen(RuntimeError):
@@ -18,6 +19,7 @@ class DispatchFrozen(RuntimeError):
 class DispatchResult:
     intent: IntentSnapshot | None
     stop_reason: ReasonCode | None = None
+    reject_category: RejectCategory | None = None
 
 
 class DispatchStatePort(Protocol):
@@ -38,7 +40,7 @@ class DispatchGuardPort(Protocol):
     def check(self, intent: IntentSnapshot) -> ReasonCode | None: ...
 
 
-def _append(
+def append_dispatch_event(
     journal: DispatchJournalPort, intent: IntentSnapshot, event: EventType, order_id: str | None = None,
 ) -> int:
     try:
@@ -69,12 +71,12 @@ def dispatch_intent(
     reason = guard.check(intent)
     if reason is not None:
         return DispatchResult(None, reason)
-    sequence = _append(journal, intent, EventType.INTENT_SAVED)
+    sequence = append_dispatch_event(journal, intent, EventType.INTENT_SAVED)
     saved = replace(intent, status=OrderStatus.INTENT_SAVED, applied_sequence=sequence)
     try:
         _save(state, saved)
     except DispatchFrozen:
-        _append(journal, saved, EventType.ABORTED_BEFORE_SEND)
+        append_dispatch_event(journal, saved, EventType.ABORTED_BEFORE_SEND)
         raise
     guard_checked = False
     try:
@@ -85,10 +87,10 @@ def dispatch_intent(
         guard_checked = True
     finally:
         if not guard_checked:
-            aborted_sequence = _append(journal, saved, EventType.ABORTED_BEFORE_SEND)
+            aborted_sequence = append_dispatch_event(journal, saved, EventType.ABORTED_BEFORE_SEND)
             _save(state, replace(saved, status=OrderStatus.NOT_SENT, applied_sequence=aborted_sequence))
     if reason is not None:
-        sequence = _append(journal, saved, EventType.ABORTED_BEFORE_SEND)
+        sequence = append_dispatch_event(journal, saved, EventType.ABORTED_BEFORE_SEND)
         stopped = replace(saved, status=OrderStatus.NOT_SENT, applied_sequence=sequence)
         _save(state, stopped)
         return DispatchResult(stopped, reason)
@@ -113,9 +115,13 @@ def dispatch_intent(
         send_completed = True
     finally:
         if not send_completed:
-            unknown_sequence = _append(journal, saved, EventType.SEND_UNKNOWN)
+            unknown_sequence = append_dispatch_event(journal, saved, EventType.SEND_UNKNOWN)
             _save(state, replace(saved, status=OrderStatus.UNKNOWN, applied_sequence=unknown_sequence))
-    sequence = _append(journal, saved, event, reply.order_id)
+    sequence = append_dispatch_event(journal, saved, event, reply.order_id)
     result = replace(saved, status=status, applied_sequence=sequence, broker_order_id=reply.order_id)
     _save(state, result)
-    return DispatchResult(result)
+    return DispatchResult(
+        result, reject_category=(
+            (reply.reject_category or RejectCategory.OTHER) if reply.outcome is SendOutcome.REJECTED else None
+        ),
+    )

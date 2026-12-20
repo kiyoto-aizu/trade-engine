@@ -10,11 +10,12 @@ from src.application.swing.session_usecase import SwingSessionUseCase
 from src.domain.swing.journal_replay import IntentDetails, IntentSnapshot
 from src.domain.swing.models import Phase
 from src.domain.swing.order_models import OrderStatus, OrderType, SendOutcome, Side
+from src.domain.swing.paper_account_events import PaperLedger, apply_account_events
 from src.domain.swing.tick_size import TickGroup
 from src.infrastructure.paper.swing_paper_order_client import (
     PaperBrokerState, PaperPosition, PaperStage, SwingPaperOrderClient,
 )
-from tests.swing_builders import code, make_bar, make_business_days
+from tests.swing_builders import SyntheticBusinessCalendar, code, make_bar, make_business_days
 from tests.test_swing_session_usecase import Steps
 
 
@@ -92,6 +93,12 @@ def test_reverse_split_expires_order_and_credits_fraction_only_at_close():
     simulate(broker, PaperStage.INTRADAY, DAYS[1], bar)
     simulate(broker, PaperStage.CLOSE, DAYS[1], bar)
     assert broker.snapshot().cash == Decimal("100")
+    ledger = apply_account_events(
+        PaperLedger(Decimal("0"), {SYMBOL: 101}), broker.snapshot().account_events,
+    )
+    assert ledger.cash == Decimal("100")
+    assert ledger.positions == {SYMBOL: 50}
+    assert ledger.applied_sequence == 2
     simulate(broker, PaperStage.CLOSE, DAYS[1], bar)
     assert broker.snapshot().cash == Decimal("100")
 
@@ -118,7 +125,7 @@ def test_fraction_hold_reaches_real_session_before_planning():
     steps.results = steps.results * 4
     simulate_day(day=DAYS[1], today=DAYS[1], broker=broker,
                  session=SwingSessionUseCase(steps, lambda _: None),
-                 bars={SYMBOL: bar}, business_days=DAYS, tick_groups=GROUPS,
+                 bars={SYMBOL: bar}, business_days=DAYS, calendar=SyntheticBusinessCalendar(), tick_groups=GROUPS,
                  price_limits=LIMITS, checkpoint=lambda: None)
     assert SYMBOL in steps.state.manual_symbols
     assert "plan-entries" not in steps.events
@@ -199,12 +206,21 @@ def test_normal_day_and_catchup_use_same_broker_without_retroactive_orders():
         def hold_symbols(self, symbols):
             raise AssertionError("unexpected manual symbol")
 
+        def record_catchup_close(self, day):
+            pass
+
+        def validate_simulation_day(self, day):
+            pass
+
+        def is_valuation_recorded(self, day):
+            return True
+
     bar = replace(make_bar(SYMBOL, DAYS[0], "100"), high=Decimal("105"))
     normal = client()
     normal.send(intent("buy", Side.BUY, OrderType.OPEN_LIMIT_MORNING, "100"))
     normal_session = Session(normal)
     simulate_day(day=DAYS[0], today=DAYS[0], broker=normal, session=normal_session,
-                 bars={SYMBOL: bar}, business_days=DAYS, tick_groups=GROUPS,
+                 bars={SYMBOL: bar}, business_days=DAYS, calendar=SyntheticBusinessCalendar(), tick_groups=GROUPS,
                  price_limits=LIMITS, checkpoint=lambda: None)
     assert normal.snapshot().positions == ()
 
@@ -212,7 +228,7 @@ def test_normal_day_and_catchup_use_same_broker_without_retroactive_orders():
     catchup.send(intent("buy", Side.BUY, OrderType.OPEN_LIMIT_MORNING, "100"))
     catchup_session = Session(catchup)
     simulate_day(day=DAYS[0], today=DAYS[1], broker=catchup, session=catchup_session,
-                 bars={SYMBOL: bar}, business_days=DAYS, tick_groups=GROUPS,
+                 bars={SYMBOL: bar}, business_days=DAYS, calendar=SyntheticBusinessCalendar(), tick_groups=GROUPS,
                  price_limits=LIMITS, checkpoint=lambda: None)
     assert catchup_session.missed == [DAYS[0]]
     assert catchup.snapshot().positions[0].quantity == 100
@@ -274,6 +290,10 @@ def test_fraction_proceeds_are_added_once_to_actual_and_shadow_trade():
     shadow = broker.snapshot().shadow_results[0]
     assert actual.proceeds == shadow.proceeds == Decimal("10500") * Decimal("0.99895") + Decimal("100")
     assert actual.closed_on == shadow.closed_on == DAYS[2]
+    ledger = apply_account_events(PaperLedger(Decimal("20000"), {}), broker.snapshot().account_events)
+    assert ledger.cash == broker.snapshot().cash
+    assert ledger.positions == {}
+    assert apply_account_events(ledger, broker.snapshot().account_events) == ledger
 
 
 def test_catchup_advances_shadow_and_marks_delayed_actual_exit():

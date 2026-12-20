@@ -16,6 +16,9 @@ def plan(symbol, side):
 
 
 class Steps:
+    def validate_phase(self, phase, day):
+        pass
+
     def __init__(self):
         self.state = StopState()
         self.events = []
@@ -64,6 +67,15 @@ class Steps:
 
     def record_missed_day(self, day):
         self.events.append(("missed", day))
+
+    def finish_catchup_day(self, day):
+        self.events.append(("catchup-close", day))
+
+    def validate_simulation_day(self, day):
+        pass
+
+    def is_valuation_recorded(self, day):
+        return True
 
 
 def test_missed_day_is_recorded_without_running_a_phase():

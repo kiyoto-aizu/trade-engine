@@ -5,7 +5,7 @@ import pytest
 from src.application.swing.simulated_day import simulate_day
 from src.domain.swing.models import Phase
 from src.domain.swing.order_models import PaperStage
-from tests.swing_builders import START, make_business_days
+from tests.swing_builders import START, SyntheticBusinessCalendar, make_business_days
 
 
 class FakeBroker:
@@ -18,6 +18,15 @@ class FakeBroker:
 
     def simulate(self, *, stage, **kwargs):
         self.events.append(stage)
+
+    def is_stage_processed(self, day, stage):
+        return False
+
+    def latest_prepared_day(self):
+        return None
+
+    def required_history_days(self):
+        return frozenset()
 
     def record_missed_day(self, day):
         self.events.append("broker-missed")
@@ -36,12 +45,22 @@ class FakeSession:
     def hold_symbols(self, symbols):
         self.events.append(("held", symbols))
 
+    def record_catchup_close(self, day):
+        self.events.append("catchup-close")
+
+    def validate_simulation_day(self, day):
+        pass
+
+    def is_valuation_recorded(self, day):
+        return True
+
 
 def run(day, today):
     events = []
     checkpoints = []
     simulate_day(day=day, today=today, broker=FakeBroker(events), session=FakeSession(events),
-                 bars={}, business_days=make_business_days(3), tick_groups={}, price_limits={},
+                 bars={}, business_days=make_business_days(3), calendar=SyntheticBusinessCalendar(),
+                 tick_groups={}, price_limits={},
                  checkpoint=lambda: checkpoints.append(tuple(events)))
     return events, checkpoints
 
@@ -57,7 +76,10 @@ def test_normal_day_orders_phases_and_paper_stages():
 
 def test_catchup_never_runs_phases():
     events, _ = run(START, START + timedelta(days=1))
-    assert events == ["prepare", "broker-missed", "missed", PaperStage.OPEN, PaperStage.INTRADAY, PaperStage.CLOSE]
+    assert events == [
+        "prepare", "broker-missed", "missed", PaperStage.OPEN, PaperStage.INTRADAY,
+        PaperStage.CLOSE, "catchup-close",
+    ]
 
 
 def test_future_day_is_rejected():
@@ -74,7 +96,8 @@ def test_prepare_holds_symbols_before_any_phase_or_stage():
             return frozenset({"A"})
 
     simulate_day(day=START, today=START, broker=HoldingBroker(events), session=FakeSession(events),
-                 bars={}, business_days=make_business_days(3), tick_groups={}, price_limits={},
+                 bars={}, business_days=make_business_days(3), calendar=SyntheticBusinessCalendar(),
+                 tick_groups={}, price_limits={},
                  checkpoint=lambda: None)
     assert events[:3] == ["prepare", ("held", frozenset({"A"})), Phase.PRE_OPEN]
 
@@ -93,6 +116,7 @@ def test_hold_failure_stops_before_checkpoint_and_trading():
 
     with pytest.raises(OSError, match="state failure"):
         simulate_day(day=START, today=START, broker=HoldingBroker(events), session=FailingSession(events),
-                     bars={}, business_days=make_business_days(3), tick_groups={}, price_limits={},
+                     bars={}, business_days=make_business_days(3), calendar=SyntheticBusinessCalendar(),
+                     tick_groups={}, price_limits={},
                      checkpoint=lambda: events.append("checkpoint"))
     assert events == ["prepare"]

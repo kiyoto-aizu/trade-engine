@@ -12,6 +12,14 @@ START = date(2030, 1, 7)
 DEFAULT_TURNOVER = "60000000"
 
 
+class SyntheticBusinessCalendar:
+    def categories(self, start: date, end: date) -> Mapping[date, int | None]:
+        return {
+            start + timedelta(days=offset): 1 if (start + timedelta(days=offset)).weekday() < 5 else 0
+            for offset in range((end - start).days + 1)
+        }
+
+
 def make_business_days(count: int, start: date = START) -> tuple[date, ...]:
     days: list[date] = []
     day = start

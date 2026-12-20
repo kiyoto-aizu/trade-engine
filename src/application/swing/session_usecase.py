@@ -38,11 +38,33 @@ class SwingSessionUseCase:
         if symbols:
             self._steps.hold_symbols(symbols)
 
+    def validate_simulation_day(self, day: date) -> None:
+        self._steps.validate_simulation_day(day)
+
+    def is_valuation_recorded(self, day: date) -> bool:
+        return self._steps.is_valuation_recorded(day)
+
+    def record_catchup_close(self, day: date) -> None:
+        if self._steps.stop_state().is_frozen:
+            return
+        mismatch = reconcile_with_retries(lambda: self._steps.reconcile(day), self._sleep)
+        if mismatch.freeze:
+            self._steps.freeze()
+            return
+        if mismatch.manual_symbols:
+            self._steps.hold_symbols(mismatch.manual_symbols)
+        if not self._steps.stop_state().is_frozen:
+            self._steps.finish_catchup_day(day)
+
     def run_phase(self, phase: Phase, day: date) -> None:
         if not isinstance(phase, Phase):
             raise ValueError("invalid session phase")
-        if self._steps.stop_state().is_frozen:
+        initial_stop = self._steps.stop_state()
+        if initial_stop.is_frozen:
             return
+        emergency_cancel_only = phase is Phase.PRE_OPEN and initial_stop.is_emergency_stop
+        if not emergency_cancel_only:
+            self._steps.validate_phase(phase, day)
         mismatch = reconcile_with_retries(lambda: self._steps.reconcile(day), self._sleep)
         if mismatch.freeze:
             self._steps.freeze()
@@ -52,7 +74,7 @@ class SwingSessionUseCase:
         state = self._steps.stop_state()
         if state.is_frozen:
             return
-        if state.is_emergency_stop:
+        if state.is_emergency_stop or emergency_cancel_only:
             if phase is Phase.PRE_OPEN:
                 self._cancel_buys(day)
             self._steps.finish_phase(phase, day)

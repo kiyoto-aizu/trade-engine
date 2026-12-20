@@ -6,6 +6,7 @@ from decimal import Decimal
 
 from src.domain.swing.journal_replay import IntentSnapshot
 from src.domain.swing.order_models import OrderStatus, PaperStage
+from src.domain.swing.paper_account_events import PaperAccountEvent
 from src.domain.swing.shadow_position import ShadowPosition, ShadowResult
 from src.domain.swing.trade_comparison import PaperTrade
 
@@ -63,3 +64,4 @@ class PaperBrokerState:
     shadow_gaps: tuple[ShadowGap, ...] = ()
     trades: tuple[PaperTrade, ...] = ()
     missed_days: frozenset[date] = frozenset()
+    account_events: tuple[PaperAccountEvent, ...] = ()
