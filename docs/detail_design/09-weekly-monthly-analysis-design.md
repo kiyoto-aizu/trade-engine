@@ -1,6 +1,8 @@
 # 詳細設計書 09 週次・月次分析
 
-> 状態: 現行    最終更新: 2026-10-08
+> Issue #82 で週次・月次分析の起動処理を廃止しました。以下は旧方式の記録です。
+
+> 状態: 廃止（Issue #82）    最終更新: 2026-10-08
 > 起動: `run_weekly_analysis.py`、`run_monthly_analysis.py`    関連: [03 取引ループ](./03-trading-loop-design.md)、[03b 価格帯別トレンド答え合わせ](./03b-price-band-trend-check.md)、[08 日次分析](./08-daily-analysis-design.md)、[設定項目](../reference/config-reference.md)
 
 ## 1. 概要

@@ -618,21 +618,3 @@ def test_no_trade_reason_line_only_on_zero_trade_days_and_marks_unrecorded():
     assert "・売買0件の理由: 未記録" in unrecorded
     assert not any(line.startswith("・売買0件の理由") for line in traded)
     assert "・売買0件の理由: 候補なし(当日のフィルタ結果なし)" in missing_report
-
-
-def test_resolve_no_trade_reason_uses_report_or_filtering_result(monkeypatch):
-    from src.entrypoints import run_daily_analysis
-
-    paths = object()
-    recorded = {"reason": "枠・資金不足", "detail": "POSITION_LIMIT_REACHED"}
-    assert run_daily_analysis.resolve_no_trade_reason(
-        _report_1007(no_trade_reason=recorded), paths, date(2026, 10, 7)
-    ) == recorded
-    assert run_daily_analysis.resolve_no_trade_reason(
-        _report_1007(order_count=1), paths, date(2026, 10, 7)
-    ) is None
-
-    monkeypatch.setattr(run_daily_analysis, "load_selected_symbols", lambda *_: [])
-    assert run_daily_analysis.resolve_no_trade_reason(None, paths, date(2026, 10, 7))["reason"] == "候補なし"
-    monkeypatch.setattr(run_daily_analysis, "load_selected_symbols", lambda *_: ["7203"])
-    assert run_daily_analysis.resolve_no_trade_reason(None, paths, date(2026, 10, 7))["reason"] == "その他"

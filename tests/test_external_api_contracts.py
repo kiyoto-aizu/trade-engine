@@ -26,7 +26,6 @@ from src.application.filtering_usecase import FilteringUseCase
 from src.domain.models import OrderHistoryEntry, PriceLimit, ScreeningResult, TradeSignal
 from src.domain.enums import OrderSide
 from src.domain.rules import calculate_price_limit, calculate_rsi, is_duplicate_order, is_recent_order
-from src.entrypoints.run_monthly_analysis import _load_backtest_summaries, _load_daily_summaries, _month_bounds
 from src.infrastructure import execution_lock
 
 
@@ -371,61 +370,6 @@ def test_filtering_usecase_handles_historical_missing_values(tmp_path):
         ScreeningRepository(), object(), HistoricalVolumeClient(), ResultRepository()
     ).execute(target_date=date(2026, 9, 10))
     assert result.symbols == []
-
-
-def test_monthly_analysis_helpers_skip_corrupt_files_and_parse_legacy_values(tmp_path):
-    with pytest.raises(ValueError):
-        _month_bounds('invalid')
-
-    reports = tmp_path / 'reports'
-    reports.mkdir()
-    (reports / '2026-09-01.json').write_text('{', encoding='utf-8')
-    (reports / '2026-09-02.json').write_text('[]', encoding='utf-8')
-    (reports / '2026-09-03.json').write_text('{"order_count": 2}', encoding='utf-8')
-    daily = _load_daily_summaries(reports, '2026-09')
-    assert daily == [{
-        'date': '2026-09-03',
-        'trading_mode': None,
-        'order_count': 2,
-        'total_profit_loss': 0,
-        'kill_switch_triggered': False,
-        'emergency_stop_triggered': False,
-        'market_assessment_status': 'not_recorded',
-        'market_regime': None,
-        'market_failure_reason': None,
-        'log_error_count': 0,
-        'log_error_recorded': False,
-        'log_errors': {
-            'recorded': False,
-            'count': 0,
-            'board_timeout': {
-                'count': 0,
-                'recovered': 0,
-                'final_failure': 0,
-                'unrecorded': 0,
-                'symbols': {'recovered': [], 'final_failure': [], 'unrecorded': []},
-            },
-            'other_errors': {'count': 0, 'groups': []},
-        },
-        'position_count': None,
-        'skip_counts': {},
-        'skip_evaluations': {
-            'ATR危険度': [],
-            '市場危険度': [],
-            '注意レジームRSI': [],
-        },
-    }]
-
-    backtests = tmp_path / 'backtests'
-    backtests.mkdir()
-    (backtests / 'latest_timeseries_bad.json').write_text('{', encoding='utf-8')
-    (backtests / 'latest_timeseries_legacy.json').write_text(
-        '{"generated_at":"2026-09-03T10:00:00", "総損益": 10, "総取引数": 2, "勝率": 0.5, "最大ドローダウン": 3, "最終保有数": 0}',
-        encoding='utf-8',
-    )
-    result = _load_backtest_summaries(backtests, date(2026, 9, 1), date(2026, 9, 30))
-    assert result[0]['total_pnl'] == 10
-    assert result[0]['total_trades'] == 2
 
 
 def test_market_workflow_lock_yields_false_when_lock_is_unavailable(monkeypatch):

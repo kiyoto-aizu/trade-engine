@@ -1,6 +1,8 @@
 # 詳細設計書 08 日次分析・日足更新・トレンド答え合わせ
 
-> 状態: 現行    最終更新: 2026-10-16
+> Issue #82 で日次分析の起動処理を廃止しました。以下は旧方式の記録です。
+
+> 状態: 一部廃止（Issue #82）    最終更新: 2026-10-16
 > 起動: `run_daily_analysis.py`、`run_trend_check.py`、`update_daily_bar_cache.py`    関連: [03 取引ループ](./03-trading-loop-design.md)、[03b 価格帯別トレンド答え合わせ](./03b-price-band-trend-check.md)、[設定項目](../reference/config-reference.md)
 
 ## 1. 概要

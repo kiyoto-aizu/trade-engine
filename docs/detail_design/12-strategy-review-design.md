@@ -1,6 +1,6 @@
 # 詳細設計書 12 戦略レビュー
 
-> 状態: 現行    最終更新: 2026-10-08
+> 状態: 廃止（Issue #82）    最終更新: 2026-10-08
 > 起動: `run_strategy_review.py`    関連: [03 取引ループ](./03-trading-loop-design.md)、[05 バックテスト](./05-backtest-design.md)、[設定項目](../reference/config-reference.md)
 
 ## 1. 概要
