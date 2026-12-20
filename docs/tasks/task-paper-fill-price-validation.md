@@ -21,7 +21,7 @@
 | 通常板情報 | `BoardRepository.get_current_board()`（`src/infrastructure/kabu/board_repository.py:29`） | `CurrentPrice`等を返すが、通常経路の戻り値に`CurrentPriceTime`・`CurrentPriceStatus`は含めない。 |
 | 15:20決済・15:30以降の遅延決済 | `_liquidate_all_positions(require_fresh_price=True)`（`src/application/trading_usecase.py:1446,1454`）と`_fresh_liquidation_quote()`（同1110） | `CurrentPriceTime`の当日性、status 1/8、価格の有限・正値を検証し、失敗時は決済注文を出さず未決済記録・通知を行う。これは既存の[本番EOD決済・約定価格タスク](./task-live-eod-liquidation-and-fill-reconciliation.md)の対象と重なるため、本タスクでは変更範囲に含めない。 |
 | 緊急停止時の清算 | `run()`（`src/application/trading_usecase.py:1435`）から`_liquidate_all_positions()`をfreshness要求なしで呼ぶ | 板価格が0以下ならWARNINGのみ記録し、`set_price()`を呼ばず注文へ進む。PaperOrderClientに以前設定された価格が残っていれば、その価格で模擬売りが成立し得る。 |
-| ヒストリカル再生 | `HistoricalBoardClient.get_current_board()` / `get_current_board_with_freshness()`（`src/infrastructure/backtest/historical_clients.py:86,97`） | シミュレーション時計時点までの分足価格を返す。freshness版は分足時刻・status 1も返す。実時間の「古さ」をそのまま適用すると、履歴再生の時刻意味を壊す可能性がある。 |
+| ヒストリカル再生 | `HistoricalBoardClient.get_current_board()` / `get_current_board_with_freshness()`（Issue #82 で廃止済み） | シミュレーション時計時点までの分足価格を返していた。freshness版は分足時刻・status 1も返していた。 |
 
 既存の`tests/test_paper_order_client.py`は通常価格、スリッページ、残高、価格未設定時の拒否を確認するが、0以下・非有限・古い価格の約定検証は確認できない。
 

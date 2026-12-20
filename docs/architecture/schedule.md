@@ -40,6 +40,6 @@ flowchart LR
 
 `task_schedule.py`は日付ごとの予定を返すモジュールで、OSタスクスケジューラやcronの代わりにプロセスを起動するものではありません。平日のフィルタリング・昼フィルタリング・取引・スクリーニング・日次分析と、土曜の分足バックフィル・バックテスト・銘柄マスタ更新・週次分析を予定として列挙し、月末最終取引日の月次分析も返します。
 
-`backtest_v2_single_day_check.py`と`backtest_v2_multi_day_check.py`は通常の`run_backtest.py`とは別のヒストリカル再生検証CLIです。両スクリプトの検証結果は`data/backtest_v2_scratch/`に出力します。
+旧ヒストリカル再生検証CLIは Issue #82 で廃止しました。過去の検証結果は変更しません。
 
 予定通知と実行確認通知はそれぞれ`run_daily_task_plan.py`と`run_daily_task_check.py`がSlackへ送ります（運用資料記載の予定は毎朝07:00、実行確認は18:00）。これらは`TASKS`の業務処理一覧とは別のOSタスクです。

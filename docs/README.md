@@ -28,8 +28,8 @@
 
 | 機能 | 起動スクリプト | 設計書 | 図 | 状態 |
 |---|---|---|---|---|
-| バックテストv2複数日検証 | `backtest_v2_multi_day_check.py` | [06 ヒストリカル再生](./detail_design/06-trading-usecase-historical-replay.md) | 4章 | 一部未反映 |
-| バックテストv2単日検証 | `backtest_v2_single_day_check.py` | [06 ヒストリカル再生](./detail_design/06-trading-usecase-historical-replay.md) | 4章 | 一部未反映 |
+| バックテストv2複数日検証 | 廃止 | [06 ヒストリカル再生](./detail_design/06-trading-usecase-historical-replay.md) | 4章 | 廃止 |
+| バックテストv2単日検証 | 廃止 | [06 ヒストリカル再生](./detail_design/06-trading-usecase-historical-replay.md) | 4章 | 廃止 |
 | 板売買代金診断 | `diagnose_board_turnover.py` | [14 診断・保守](./detail_design/14-diagnostics-and-maintenance-design.md) | 4章 | 現行 |
 | 分足売買代金欠損診断 | `diagnose_missing_turnover_by_minute_bars.py` | [14 診断・保守](./detail_design/14-diagnostics-and-maintenance-design.md) | 4章 | 現行 |
 | ADX分析 | `run_adx_analysis.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
