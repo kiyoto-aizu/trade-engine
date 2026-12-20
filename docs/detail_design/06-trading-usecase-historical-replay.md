@@ -1,7 +1,9 @@
 # 詳細設計書 06 TradingUseCaseヒストリカル再生
 
-> 状態: 一部未反映    最終更新: 2026-10-01
+> 状態: 廃止（Issue #82）    最終更新: 2026-10-01
 > 起動: `backtest_v2_single_day_check.py` / `backtest_v2_multi_day_check.py`    関連: [ADR-0007](../adr/0007-unify-trading-and-backtest.md)、[04 分足バックフィル](./04-minute-bar-backfill-design.md)、[Phase 2〜4検証結果](../reviews/verification-backtest-v2-phase2-4.md)
+
+> 旧方式のヒストリカル再生 CLI と専用クライアントは廃止しました。以下は過去の設計記録です。
 
 ## 1. 概要
 
