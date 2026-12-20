@@ -28,7 +28,6 @@ from src.entrypoints.run_backtest import (
 from src.infrastructure.analysis.daily_analyzer import OpenAIDailyAnalyzer
 from src.domain.models import MinuteBar, TradeSignal
 from src.domain.volatility import DailyBar, is_atr_stop_loss_triggered
-from src.entrypoints.run_monthly_analysis import build_monthly_summary
 from src.infrastructure.persistence.parquet_minute_bar_repository import ParquetMinuteBarRepository
 from src.infrastructure.persistence.filter_decision_repository import FilterDecisionRepository
 
@@ -404,40 +403,6 @@ def test_openai_analyzer_daily_and_monthly_success(monkeypatch):
 
     assert analyzer.analyze({"order_count": 1}) == "参考評価です。"
     assert analyzer.analyze_monthly({"months": 1}) == "参考評価です。"
-
-
-def test_build_monthly_summary_aggregates_daily_reports_and_backtests(tmp_path):
-    reports = tmp_path / "reports"
-    backtests = tmp_path / "backtests"
-    reports.mkdir()
-    backtests.mkdir()
-    (reports / "2026-09-01.json").write_text(
-        json.dumps({"date": "2026-09-01", "trading_mode": "ペーパートレード", "order_count": 2, "total_profit_loss": 100, "kill_switch_triggered": False}),
-        encoding="utf-8",
-    )
-    (reports / "2026-09-02.json").write_text(
-        json.dumps({"date": "2026-09-02", "trading_mode": "ペーパートレード", "order_count": 1, "total_profit_loss": -20, "kill_switch_triggered": True}),
-        encoding="utf-8",
-    )
-    (backtests / "latest_timeseries_20260902.json").write_text(
-        json.dumps({
-            "generated_at": "2026-09-30T17:00:00",
-            "period_start": "2026-09-01",
-            "period_end": "2026-09-30",
-            "total_pnl": 250,
-            "total_trades": 4,
-        }),
-        encoding="utf-8",
-    )
-
-    summary = build_monthly_summary("2026-09", reports, backtests)
-
-    assert summary["daily"]["order_count"] == 3
-    assert summary["daily"]["total_profit_loss"] == 80
-    assert summary["daily"]["kill_switch_days"] == 1
-    assert summary["backtest"]["exact_period_run_available"] is True
-    assert summary["backtest"]["total_pnl"] == 250
-    assert summary["backtest"]["total_trades"] == 4
 
 
 def test_simulate_backtest_buys_then_sells_on_signal():

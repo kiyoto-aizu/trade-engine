@@ -41,17 +41,16 @@ trade-engine/
 ### 現行entrypoints一覧
 
 ```text
-backtest_v2_multi_day_check.py    backtest_v2_single_day_check.py
 run_adx_analysis.py               run_atr_ratio_analysis.py
-run_backtest.py                   run_daily_diary.py
+run_backtest.py
 run_daily_task_check.py           run_daily_task_plan.py
 run_filtering.py                  run_filtering_override.py
 run_midday_filtering.py           
 run_market_regime.py              run_market_volatility_analysis.py
-run_minute_backfill.py            run_monthly_analysis.py
-run_screening.py                  run_strategy_review.py
+run_minute_backfill.py
+run_screening.py
 run_trading.py                    run_vix_analysis.py
-run_weekly_analysis.py            update_daily_bar_cache.py
+update_daily_bar_cache.py
 ```
 
 ### 1.1 各層の責務と依存方向
@@ -162,7 +161,7 @@ class EvaluateSymbolUseCase:
 - `domain` 層（シグナル判定・安全性チェックのロジック）は外部APIから完全に切り離し、ネットワークなしでテストできる状態を保つ。
 - `infrastructure` 層は repository/client のインターフェースを介して呼び出せるようにし、テスト時にモックへ差し替え可能にする。
 - `pytest --cov=src --cov-branch --cov-fail-under=80` をCIおよび変更前の確認コマンドとし、全体カバレッジ80%未満の変更はマージしない。
-- 現状値（2026-10-04実測）: branch coverage **82%**、全517テスト通過。下位モジュールは`entrypoints/run_backtest.py` 29%、`entrypoints/backtest_v2_multi_day_check.py` 34%、`entrypoints/update_daily_bar_cache.py` 48%、`infrastructure/persistence/backtest_input_repository.py` 59%、`infrastructure/market_data/yahoo_backtest_history_client.py` 62%。全体基準を満たしていても、これらを変更する場合は該当経路のテストを追加する。
+- 過去の測定値（2026-10-04実測）: branch coverage **82%**、全517テスト通過。当時の低カバレッジには廃止済みCLIも含まれるため、現在の対象は最新の測定結果で確認する。全体基準を満たしていても、変更した低カバレッジ経路にはテストを追加する。
 - 外部API・通知・永続化は実ネットワークへ接続せず、成功応答、タイムアウト・HTTPエラー、欠損または不正な応答をモックした契約テストで検証する。
 
 ### 4.2 テストすべき観点
@@ -217,8 +216,6 @@ class EvaluateSymbolUseCase:
 
 | ファイル | 行数 | 方針 | 薄くない処理・移設/終了時の対応 |
 |---|---:|---|---|
-| `backtest_v2_single_day_check.py` | 310行 | **期限つき例外** | 履歴入力・疑似時計準備、単日疑似実行、性能比較を行う検証CLI。ADR-0007 Phase 5で正式バックテストエンジンへ昇格する際にapplicationへ移す。 |
-| `backtest_v2_multi_day_check.py` | 505行 | **期限つき例外** | 日付・データ充足探索、複数日疑似実行、比較集計、scratch出力を行う検証CLI。ADR-0007 Phase 5で正式バックテストエンジンへ昇格する際にapplicationへ移す。 |
 | `run_backtest.py` | 199行 | **例外（廃止予定）** | 旧エンジンのCLI。ADR-0007 Phase 6の旧エンジン廃止まで現状維持し、applicationへの移設は行わない。 |
 
 - 解消（2026-10-04）: `run_filtering.py`の板/出来高キャッシュをinfrastructureへ、価格帯別フィルタ実行制御を`PriceBandFilteringUseCase`へ移設した。`run_filtering_override.py`のentrypoint間importも解消し、両entrypointは`BoardRepository`・共通ロギング・`notify_daily`を直接利用する。

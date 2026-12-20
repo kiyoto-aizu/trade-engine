@@ -1,6 +1,6 @@
 # 詳細設計書 11 日次日記
 
-> 状態: 現行    最終更新: 2026-10-08
+> 状態: 廃止（Issue #82）    最終更新: 2026-10-08
 > 起動: `src/entrypoints/run_daily_diary.py`    関連: [07 LLM連携](./07-llm-integration-design.md)、[全体データフロー](../architecture/flow.md)、[設定項目](../reference/config-reference.md)
 
 ## 1. 概要

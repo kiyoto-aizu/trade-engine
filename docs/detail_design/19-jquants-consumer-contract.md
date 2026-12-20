@@ -131,7 +131,7 @@ J-Quants canonicalが欠けたときに、Yahoo系や既存の自前Parquetへ�
 - 3-1の入力契約情報は内部用とし、公開するときは許可リストに合う項目だけを選ぶ。
 - 上記テストで、公開生成モジュール（`report_publication`）と `jquants_*` が互いにimportしないことも検査し、経路を作らせない。
 - importの禁止だけでは足りない（2026-10-24 決定）。接続後は、J-Quantsから読んだ価格がバックテスト結果（約定価格・損益・曲線）を通じて、importなしでデータとして公開生成へ流れうるため。
-  - 価格系列を含む公開経路はすでに動いている。分足の時刻と終値・買値・損切り・トレーリングの系列・実現損益額を載せる診断JSON（`data/charts/YYYY-MM-DD.json`）で、所有者の承認済み（[公開レポート](../architecture/public-report-publication.md)）。公開前の関門は `src/infrastructure/report_publication.py` の `public_chart_data()`（元データは `scripts/analysis/intraday_chart_payload.py` が生成）。
+  - 旧方式では価格系列を含む診断JSON（`data/charts/YYYY-MM-DD.json`）を所有者の承認のもと公開していた（[公開レポート](../architecture/public-report-publication.md)）。Issue #82 で旧日次分析からの自動公開と診断JSON生成は停止した。公開前の関門は `src/infrastructure/report_publication.py` の `public_chart_data()` であり、公開基盤の F2 での利用は未決定。
   - 上の「価格系列を出さない」は、J-Quants由来のものを出さないという規則であり、自前取得データの診断JSONの公開は別の承認で動いている。J-Quants由来の値がこの診断JSONの元データに混ざった時点で、有料データの公開になる。
   - 結果に出どころ（`data_source`。例: `jquants`）を必ず残す（3-1）。
   - 公開生成は「許可する出どころの一覧」方式にする。現行の出どころ（自前取得など）を明示的に許可し、一覧に無い出どころと、出どころの記録が無いものは落とす（記録が無い既存の結果も、一覧で明示した場合だけ通す）。J-Quants由来は、所有者の承認がない限り一覧に加えない。

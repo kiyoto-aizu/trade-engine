@@ -1,5 +1,7 @@
 # trade-project
 
+> 旧デイトレード方式の定期運用は停止済みです（Issue #82）。以下の旧方式の説明は段階的な整理中で、日次・週次・月次分析、日記、戦略レビューの起動処理は廃止しました。J-Quants の定期取得は継続し、F2 は開発中です。
+
 三菱UFJ eスマート証券の **kabuステーションAPI** と Yahoo Finance を利用した、株式の自動スクリーニング・フィルタリング・取引システムです。
 
 ## 概要
@@ -77,7 +79,7 @@ src/
 └── executor/           取引実行ラッパー
 
 docs/                   ADR、詳細設計、フロー、レビュー、改修タスク
-scripts/                analysis/、common/、ops/、tasks/ に用途別分類
+scripts/                common/、ops/、tasks/ に用途別分類
 references/             kabuステーションAPI仕様書
 tests/                  pytestテスト
 ```
@@ -380,42 +382,17 @@ Start-ScheduledTask -TaskName trade-engine-backtest
 
 ### 5. 月次総合分析
 
-対象月の日次ペーパートレードレポートと、月内に実行した週次バックテスト結果を集約します。LLM設定が有効な場合は、「観測事実」「差分」「仮説」「次に確認するデータ」の観点で参考評価を作成し、`data/reports/monthly/YYYY-MM.json` に保存してLINEへ通知します。LLMの評価は投資判断や自動的なロジック変更には使用しません。
-
-初回のみ、毎日17:00に起動し、Python側のガードで月末だけ実行するタスクを登録します。Windows PowerShellの標準タスク登録では月末指定に制約があるため、この方式を採用しています。
-
-```
-.\scripts\tasks\register_monthly_analysis_task.ps1
-```
-
-手動で前月分を実行する場合は次のコマンドを使います。月末以外に当月分を確認する場合は `--force` を追加します。
-
-```
-python -m src.entrypoints.run_monthly_analysis --month 2026-08
-python -m src.entrypoints.run_monthly_analysis --month 2026-09 --force
-```
+Issue #82 で廃止しました。定期実行と手動実行はできません。
 
 ### 6. 週次総合分析
 
-土曜の分足バックフィルとバックテスト後に、直近の月曜から金曜までの日次ペーパートレードとバックテストを集計します。結果は `data/reports/weekly/YYYY-MM-DD_YYYY-MM-DD.json` に保存し、LLM評価（有効時）とともにLINEへ通知します。
-
-```
-.\scripts\tasks\register_weekly_analysis_task.ps1
-python -m src.entrypoints.run_weekly_analysis --week-start 2026-09-07 --force
-```
+Issue #82 で廃止しました。定期実行と手動実行はできません。
 
 ### 7. 日次タスク予定・実行結果通知
 
-毎朝07:00に当日の予定タスクをSlackのdailyチャンネルへ通知し、毎日18:00にアプリケーションログと取引日報から実行結果を確認します。異常終了・未実行・終了記録や日報の欠落があればcriticalチャンネルにも通知します。土曜タスクは祝日にかかわらず週次予定として表示します。
+> 旧方式の予定通知・実行確認タスクは停止済みです。予定表には廃止済みの処理が残っているため、再有効化しないでください。F2 での利用は Issue #82 の PR-C で判断します。
 
-初回のみ、次のタスクを登録してください。
-
-```
-.\scripts\tasks\register_daily_task_plan_task.ps1
-.\scripts\tasks\register_daily_task_check_task.ps1
-```
-
-通知対象日の曜日・休場日・月末最終営業日の判定は `src/config/task_schedule.py` で一元管理します。
+旧方式では毎朝07:00に予定を通知し、18:00に実行結果を確認していました。通知対象日の判定には `src/config/task_schedule.py` を使用します。
 
 従来の固定銘柄による検証を行う場合は、`run_backtest.py` に `--symbols` と `--history` を指定します。
 

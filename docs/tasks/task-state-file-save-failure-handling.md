@@ -1,5 +1,7 @@
 # 改修タスク: 状態ファイルの破損・保存失敗対応
 
+> 過去の改修記録です。日次・週次・月次分析と日記の起動処理は Issue #82 で廃止しました。
+
 - 起票日: 2026-10-04
 - 対象: 状態ファイル共通処理、`src/application/trading_usecase.py`、価格帯別トレンド状態、日次・週次・月次分析のJSON読み書き、取引起動通知、関連テスト・設計書
 - ステータス: **実装済み**。初回対応は`79b001e`（2026-10-04）、キルスイッチ基準・日次レポートの保存失敗は2026-10-12に対応
@@ -17,7 +19,7 @@
 
 ## 今回対象外の保存呼び出し元
 
-- 小=`error_analyzer._persist`(重複抑止状態の欠落のみ)、`run_daily_diary`(context欠落)、`backtest_v2_multi_day_check`(検証用の出力)。大に該当するものはない。
+- 小=`error_analyzer._persist`(重複抑止状態の欠落のみ)、`run_daily_diary`(context欠落)、`backtest_v2_multi_day_check`(検証用の出力、Issue #82 で廃止済み)。大に該当するものはない。
 
 ## 背景
 
