@@ -234,6 +234,18 @@ def test_emergency_cannot_cancel_buy_before_missed_day_is_simulated():
     assert composition.broker.snapshot().orders[0].status is OrderStatus.EXPIRED
 
 
+def test_emergency_cannot_cancel_before_order_creation_day():
+    args = arguments()
+    emergency = [False]
+    args["external_stop"] = lambda: StopState(is_emergency_stop=emergency[0])
+    composition = compose_paper(**args)
+    composition.session.run_phase(Phase.EVENING, DAYS[0])
+    emergency[0] = True
+    with pytest.raises(ValueError, match="cancellation day is out of order"):
+        composition.session.run_phase(Phase.PRE_OPEN, DAYS[0] - timedelta(days=1))
+    assert composition.broker.snapshot().orders[0].status is OrderStatus.WORKING
+
+
 def test_freeze_during_cancel_reservation_prevents_cancel():
     args = arguments()
     emergency = [False]

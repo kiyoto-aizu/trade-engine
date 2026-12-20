@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta, timezone
 from decimal import Decimal
 
 from src.application.jquants_canonical_input import BusinessCalendarPort
@@ -223,6 +223,13 @@ class PaperSessionSteps:
         details = order.intent.details
         if details is None:
             raise ValueError("paper order lacks details")
+        if details.saved_at.utcoffset() is None:
+            raise ValueError("paper order timestamp lacks timezone")
+        created_day = details.saved_at.astimezone(timezone(timedelta(hours=9))).date()
+        latest = self._broker.latest_prepared_day()
+        initial = self._state.initial_phase_day
+        if day < created_day or (latest is not None and day < latest) or (initial is not None and day < initial):
+            raise ValueError("paper cancellation day is out of order")
         if details.target_day < day:
             raise ValueError("paper buy requires catch-up before cancellation")
         if stop_reason(self.stop_state(), symbol, Operation.CANCEL_BUY) is not None:
