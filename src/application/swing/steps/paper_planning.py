@@ -15,6 +15,7 @@ from src.domain.swing.journal_replay import IntentSnapshot
 from src.domain.swing.models import F2_PARAMS_V1, PendingBuy, Phase, PositionValuation, ReasonCode, SignalMode, SizingContext
 from src.domain.swing.order_models import ActiveSell, OrderStatus, Side
 from src.domain.swing.sizing import calculate_order_cost
+from src.domain.swing.tick_size import TickGroup, is_on_tick, round_up_to_tick
 
 
 def target_day(phase: Phase, day: date, business_days: tuple[date, ...]) -> date:
@@ -29,10 +30,11 @@ def target_day(phase: Phase, day: date, business_days: tuple[date, ...]) -> date
 def plan_paper_exits(
     state: PaperSessionState, account: PaperAccountView, *, phase: Phase, day: date,
     market: PaperPhaseInput, make_id: Callable[[], str],
-) -> tuple[tuple[IntentSnapshot, ...], tuple[tuple[str, ReasonCode], ...]]:
+) -> tuple[tuple[IntentSnapshot, ...], tuple[tuple[str, ReasonCode], ...], frozenset[str]]:
     target = target_day(phase, day, market.business_days)
     positions = []
     skipped = []
+    manual = set()
     for position in account.positions:
         if position.symbol in state.stop.manual_symbols:
             continue
@@ -41,20 +43,29 @@ def plan_paper_exits(
         if bounds is None or group is None:
             skipped.append((position.symbol, ReasonCode.NO_TRADE_DATA_MISSING))
             continue
+        if (
+            not isinstance(group, TickGroup)
+            or not position.target_price.is_finite() or position.target_price <= 0
+            or not all(value.is_finite() and value > 0 for value in bounds)
+            or bounds[0] > bounds[1] or not all(is_on_tick(value, group) for value in bounds)
+        ):
+            manual.add(position.symbol)
+            skipped.append((position.symbol, ReasonCode.MANUAL_REQUIRED))
+            continue
         active = tuple(
             ActiveSell(intent.status, intent.details.expires_on)
             for intent in state.intents
             if intent.symbol == position.symbol and intent.side is Side.SELL and intent.details is not None
         )
         positions.append(ExitPlanningInput(
-            position.symbol, position.quantity, position.entry_day, position.target_price,
+            position.symbol, position.quantity, position.entry_day, round_up_to_tick(position.target_price, group),
             bounds[0], bounds[1], group, market.is_half_day, active,
         ))
     planned = plan_exit_intents(
         positions=positions, target_day=target, business_days=market.business_days, phase=phase,
         now=market.now, make_id=make_id,
     )
-    return planned.intents, (*skipped, *planned.skipped)
+    return planned.intents, (*skipped, *planned.skipped), frozenset(manual)
 
 
 def plan_paper_entries(

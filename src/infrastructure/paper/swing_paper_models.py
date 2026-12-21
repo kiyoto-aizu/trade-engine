@@ -55,6 +55,7 @@ class PaperBrokerState:
     processed_actions: frozenset[tuple[str, date]] = frozenset()
     pending_fractions: tuple[PendingFraction, ...] = ()
     manual_symbols: frozenset[str] = frozenset()
+    unverified_action_days: frozenset[tuple[str, date]] = frozenset()
     prepared_days: frozenset[date] = frozenset()
     processed_stages: frozenset[tuple[date, PaperStage]] = frozenset()
     action_expired_buys: frozenset[tuple[str, date]] = frozenset()

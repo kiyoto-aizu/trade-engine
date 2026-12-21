@@ -45,6 +45,9 @@ class FakeSession:
     def hold_symbols(self, symbols):
         self.events.append(("held", symbols))
 
+    def held_symbols(self):
+        return frozenset()
+
     def record_catchup_close(self, day):
         self.events.append("catchup-close")
 

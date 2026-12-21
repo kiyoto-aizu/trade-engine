@@ -114,6 +114,7 @@ def _apply_action(state: PaperBrokerState, symbol: str, day: date, bar: DailyBar
 def prepare_paper_day(
     state: PaperBrokerState, *, day: date, bars: Mapping[str, DailyBar],
     tick_groups: Mapping[str, TickGroup], price_limits: Mapping[str, tuple[Decimal, Decimal]],
+    manual_symbols: frozenset[str] = frozenset(),
 ) -> PaperBrokerState:
     if day in state.prepared_days:
         return state
@@ -121,6 +122,15 @@ def prepare_paper_day(
         order.intent.symbol for order in state.orders if order.status is OrderStatus.WORKING
     }
     for symbol in sorted(symbols):
+        manual = symbol in state.manual_symbols or symbol in manual_symbols
+        unresolved = any(code == symbol for code, _ in state.unverified_action_days)
+        missing = symbol not in bars or symbol not in tick_groups or symbol not in price_limits
+        if unresolved or (manual and missing):
+            state = replace(
+                state, manual_symbols=state.manual_symbols | {symbol},
+                unverified_action_days=state.unverified_action_days | {(symbol, day)},
+            )
+            continue
         bar, group, bounds = _validate_market(symbol, day, bars, tick_groups, price_limits)
         state = _apply_action(state, symbol, day, bar, group)
         state = replace(state, orders=_expire_out_of_range(state.orders, symbol, day, bounds))

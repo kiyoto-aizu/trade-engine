@@ -38,6 +38,9 @@ class SwingSessionUseCase:
         if symbols:
             self._steps.hold_symbols(symbols)
 
+    def held_symbols(self) -> frozenset[str]:
+        return self._steps.stop_state().manual_symbols
+
     def validate_simulation_day(self, day: date) -> None:
         self._steps.validate_simulation_day(day)
 

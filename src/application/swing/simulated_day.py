@@ -7,8 +7,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Protocol
 
-from src.application.jquants_canonical_input import BusinessCalendarPort
-from src.application.swing.calendar_validation import validate_business_days
+from src.application.swing.calendar_validation import BusinessCalendarPort, validate_business_days
 from src.domain.swing.models import DailyBar, Phase
 from src.domain.swing.order_models import PaperStage
 from src.domain.swing.tick_size import TickGroup
@@ -26,6 +25,7 @@ class SimulatedBrokerPort(Protocol):
     def prepare_day(
         self, *, day: date, bars: Mapping[str, DailyBar], tick_groups: Mapping[str, TickGroup],
         price_limits: Mapping[str, tuple[Decimal, Decimal]],
+        manual_symbols: frozenset[str],
     ) -> frozenset[str]: ...
 
     def simulate(
@@ -42,6 +42,8 @@ class SimulatedSessionPort(Protocol):
     def record_missed_day(self, day: date) -> None: ...
 
     def hold_symbols(self, symbols: frozenset[str]) -> None: ...
+
+    def held_symbols(self) -> frozenset[str]: ...
 
     def record_catchup_close(self, day: date) -> None: ...
 
@@ -80,7 +82,10 @@ def simulate_day(
     session.validate_simulation_day(day)
     is_catchup = day < today
     was_completed = broker.is_stage_processed(day, PaperStage.CLOSE)
-    held = broker.prepare_day(day=day, bars=bars, tick_groups=tick_groups, price_limits=price_limits)
+    held = broker.prepare_day(
+        day=day, bars=bars, tick_groups=tick_groups, price_limits=price_limits,
+        manual_symbols=session.held_symbols(),
+    )
     if held:
         session.hold_symbols(held)
     checkpoint()

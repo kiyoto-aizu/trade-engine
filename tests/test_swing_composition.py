@@ -1,4 +1,7 @@
 import ast
+import os
+import subprocess
+import sys
 from dataclasses import replace
 from datetime import timedelta
 from decimal import Decimal
@@ -62,6 +65,18 @@ def prepare_buy_day(composition, day):
 def test_paper_composition_uses_only_in_memory_broker():
     composition = compose_paper(**arguments())
     assert composition.broker.snapshot().cash == Decimal("300000")
+
+
+def test_paper_composition_import_does_not_load_config_or_market_store():
+    env = {key: os.environ[key] for key in ("SYSTEMROOT", "PATH") if key in os.environ}
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "import sys; import src.application.swing.composition; "
+         "assert 'src.config.config' not in sys.modules; "
+         "assert 'src.infrastructure.market_data.jquants_canonical_store' not in sys.modules"],
+        env=env, capture_output=True, text=True, check=False,
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_live_guard_fails_before_creating_steps():
@@ -163,6 +178,68 @@ def test_unexpected_checkpoint_failure_freezes_without_sending():
         composition.session.run_phase(Phase.EVENING, DAYS[0])
     assert composition.steps.stop_state().is_frozen
     assert composition.broker.snapshot().orders == ()
+
+
+def test_journal_failure_persists_freeze_across_restart():
+    snapshots = []
+    args = arguments(snapshots)
+
+    class FailedJournal:
+        def append(self, item, event, order_id=None):
+            raise OSError("synthetic journal failure")
+
+    args["journal"] = FailedJournal()
+    composition = compose_paper(**args)
+    with pytest.raises(DispatchFrozen, match="journal"):
+        composition.session.run_phase(Phase.EVENING, DAYS[0])
+    assert snapshots[-1].session.stop.is_frozen
+    args["state"] = snapshots[-1]
+    restored = compose_paper(**args)
+    restored.session.run_phase(Phase.EVENING, DAYS[0])
+    assert restored.broker.snapshot().orders == ()
+
+
+def test_freeze_save_failure_preserves_original_journal_error():
+    args = arguments()
+
+    class FailedJournal:
+        def append(self, item, event, order_id=None):
+            raise OSError("synthetic journal failure")
+
+    def save(snapshot):
+        if snapshot.session.stop.is_frozen:
+            raise OSError("synthetic freeze persistence failure")
+
+    args["journal"] = FailedJournal()
+    args["save"] = save
+    composition = compose_paper(**args)
+    with pytest.raises(DispatchFrozen, match="journal") as caught:
+        composition.session.run_phase(Phase.EVENING, DAYS[0])
+    assert any("freeze persistence failure" in note for note in caught.value.__notes__)
+    assert composition.steps.stop_state().is_frozen
+
+
+def test_failed_checkpoint_retries_snapshot_when_already_frozen():
+    snapshots = []
+    args = arguments()
+    session = args["state"].session
+    args["state"] = replace(args["state"], session=replace(
+        session, stop=replace(session.stop, is_frozen=True),
+    ))
+    calls = []
+
+    def save(snapshot):
+        calls.append(snapshot)
+        if len(calls) == 1:
+            raise OSError("synthetic checkpoint failure")
+        snapshots.append(snapshot)
+
+    args["save"] = save
+    composition = compose_paper(**args)
+    with pytest.raises(DispatchFrozen, match="state write"):
+        composition.steps.hold_symbols(frozenset({SYMBOL}))
+    assert snapshots[-1].session.stop.is_frozen
+    assert SYMBOL in snapshots[-1].session.stop.manual_symbols
 
 
 def test_emergency_cancels_existing_buy_and_records_both_sends():
@@ -296,6 +373,27 @@ def test_replaying_completed_day_does_not_send_orders_after_stop_is_cleared():
     assert composition.broker.snapshot().orders == ()
 
 
+def test_catchup_day_rejects_later_direct_order_phase():
+    args = arguments()
+    position = PaperPosition(SYMBOL, 100, DAYS[0], Decimal("100"), Decimal("103"))
+    args["state"] = PaperRuntimeSnapshot(
+        PaperBrokerState(Decimal("0"), positions=(position,)),
+        PaperSessionState(PaperLedger(Decimal("0"), {SYMBOL: 100}), Decimal("10000")),
+        TradingMode.PAPER,
+    )
+    args["market_input"] = lambda phase, day: replace(market(), signal=None)
+    composition = compose_paper(**args)
+    simulate_day(
+        day=DAYS[1], today=DAYS[2], broker=composition.broker, session=composition.session,
+        bars={SYMBOL: make_bar(SYMBOL, DAYS[1], "100")}, business_days=DAYS,
+        calendar=SyntheticBusinessCalendar(), tick_groups=market().tick_groups,
+        price_limits=market().price_limits, checkpoint=composition.checkpoint,
+    )
+    with pytest.raises(ValueError, match="missed"):
+        composition.session.run_phase(Phase.EVENING, DAYS[1])
+    assert composition.broker.snapshot().orders == ()
+
+
 def test_expired_buy_releases_unsent_cancel_reservation_on_restart():
     args = arguments()
     saved = []
@@ -314,7 +412,10 @@ def test_expired_buy_releases_unsent_cancel_reservation_on_restart():
     emergency[0] = True
     with pytest.raises(DispatchFrozen):
         composition.session.run_phase(Phase.PRE_OPEN, DAYS[1])
-    args["state"] = saved[-1]
+    assert saved[-1].session.stop.is_frozen
+    args["state"] = replace(
+        saved[-1], session=replace(saved[-1].session, stop=replace(saved[-1].session.stop, is_frozen=False)),
+    )
     args["save"] = lambda snapshot: None
     restored = compose_paper(**args)
     simulate_day(
@@ -342,6 +443,29 @@ def test_missing_signal_and_entry_halt_do_not_block_d10_exit():
     order = composition.broker.snapshot().orders[0]
     assert order.intent.side is Side.SELL
     assert order.intent.details.target_day == DAYS[9]
+
+
+def test_invalid_exit_input_holds_one_symbol_and_sends_other_exit():
+    args = arguments()
+    other = "SYNTHETIC-OTHER"
+    positions = (
+        PaperPosition(SYMBOL, 100, DAYS[0], Decimal("100"), Decimal("103")),
+        PaperPosition(other, 100, DAYS[0], Decimal("100"), Decimal("103")),
+    )
+    args["state"] = PaperRuntimeSnapshot(
+        PaperBrokerState(Decimal("0"), positions=positions),
+        PaperSessionState(PaperLedger(Decimal("0"), {SYMBOL: 100, other: 100}), Decimal("20000")),
+        TradingMode.PAPER,
+    )
+    data = market()
+    args["market_input"] = lambda phase, day: replace(
+        data, signal=None, tick_groups={symbol: data.tick_groups[SYMBOL] for symbol in (SYMBOL, other)},
+        price_limits={SYMBOL: (Decimal("80.5"), Decimal("130")), other: data.price_limits[SYMBOL]},
+    )
+    composition = compose_paper(**args)
+    composition.session.run_phase(Phase.EVENING, DAYS[0])
+    assert SYMBOL in composition.steps.stop_state().manual_symbols
+    assert [order.intent.symbol for order in composition.broker.snapshot().orders] == [other]
 
 
 def test_drawdown_threshold_halts_entries_at_exact_boundary():
@@ -462,6 +586,39 @@ def test_unresolved_valuation_does_not_block_other_symbol_exit():
     )
     composition.session.run_phase(Phase.PRE_OPEN, DAYS[9])
     assert [order.intent.symbol for order in composition.broker.snapshot().orders] == [other]
+
+
+def test_missing_bar_for_held_symbol_does_not_block_other_exit():
+    args = arguments()
+    other = "SYNTHETIC-OTHER"
+    positions = (
+        PaperPosition(SYMBOL, 100, DAYS[0], Decimal("100"), Decimal("103")),
+        PaperPosition(other, 100, DAYS[0], Decimal("100"), Decimal("103")),
+    )
+    args["state"] = PaperRuntimeSnapshot(
+        PaperBrokerState(Decimal("0"), positions=positions),
+        PaperSessionState(
+            PaperLedger(Decimal("0"), {SYMBOL: 100, other: 100}), Decimal("20000"),
+            stop=StopState(manual_symbols=frozenset({SYMBOL})),
+        ), TradingMode.PAPER,
+    )
+    data = market()
+    args["market_input"] = lambda phase, day: replace(
+        data, signal=None, tick_groups={other: data.tick_groups[SYMBOL]},
+        price_limits={other: data.price_limits[SYMBOL]}, mark_prices={other: Decimal("100")},
+    )
+    composition = compose_paper(**args)
+    simulate_day(
+        day=DAYS[9], today=DAYS[9], broker=composition.broker, session=composition.session,
+        bars={other: make_bar(other, DAYS[9], "100")}, business_days=DAYS,
+        calendar=SyntheticBusinessCalendar(), tick_groups={other: data.tick_groups[SYMBOL]},
+        price_limits={other: data.price_limits[SYMBOL]}, checkpoint=composition.checkpoint,
+    )
+    broker = composition.broker.snapshot()
+    assert {position.symbol for position in broker.positions} == {SYMBOL}
+    assert (SYMBOL, DAYS[9]) in broker.unverified_action_days
+    assert SYMBOL in broker.manual_symbols
+    assert any(order.intent.symbol == other and order.status is OrderStatus.FILLED for order in broker.orders)
 
 
 def test_past_simulation_rejected_before_broker_or_checkpoint_changes():

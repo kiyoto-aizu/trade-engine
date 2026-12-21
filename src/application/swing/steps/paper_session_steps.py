@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import date, timedelta, timezone
 from decimal import Decimal
+from typing import Iterator
 
-from src.application.jquants_canonical_input import BusinessCalendarPort
-from src.application.swing.calendar_validation import validate_business_days
+from src.application.swing.calendar_validation import BusinessCalendarPort, validate_business_days
 from src.application.swing.paper_session_models import (
     PaperPhaseInput, PaperRiskLimits, PaperSendCount, PaperSessionState,
 )
@@ -55,7 +56,24 @@ class PaperSessionSteps:
     def snapshot(self) -> PaperSessionState:
         return self._state
 
+    def _freeze_after_failure(self, error: Exception) -> None:
+        self._state = replace(self._state, stop=replace(self._state.stop, is_frozen=True))
+        try:
+            self._save(self._state)
+        except Exception as save_error:
+            error.add_note(f"Failed to persist frozen paper state: {type(save_error).__name__}: {save_error}")
+
+    @contextmanager
+    def _freeze_on_failure(self) -> Iterator[None]:
+        try:
+            yield
+        except Exception as error:
+            self._freeze_after_failure(error)
+            raise
+
     def validate_phase(self, phase: Phase, day: date) -> None:
+        if day in self._state.missed_days:
+            raise ValueError("paper phase was missed and cannot be replayed")
         latest = self._broker.latest_prepared_day()
         if latest is None:
             if self._state.initial_phase_day is not None and self._state.initial_phase_day != day:
@@ -80,28 +98,20 @@ class PaperSessionSteps:
             self.checkpoint()
 
     def checkpoint(self) -> None:
-        completed = False
         try:
-            try:
-                self._save(self._state)
-            except OSError as error:
+            self._save(self._state)
+        except Exception as error:
+            self._freeze_after_failure(error)
+            if isinstance(error, OSError):
                 raise DispatchFrozen("paper state write failed") from error
-            completed = True
-        finally:
-            if not completed:
-                self._state = replace(self._state, stop=replace(self._state.stop, is_frozen=True))
+            raise
 
     def stop_state(self) -> StopState:
-        completed = False
-        try:
+        with self._freeze_on_failure():
             try:
                 outside = self._external_stop()
             except OSError as error:
                 raise DispatchFrozen("paper stop state read failed") from error
-            completed = True
-        finally:
-            if not completed:
-                self._state = replace(self._state, stop=replace(self._state.stop, is_frozen=True))
         state = self._state.stop
         return StopState(
             state.is_frozen or outside.is_frozen, state.is_emergency_stop or outside.is_emergency_stop,
@@ -171,8 +181,7 @@ class PaperSessionSteps:
         return reply
 
     def reconcile(self, day: date) -> ReconciliationMismatch:
-        completed = False
-        try:
+        with self._freeze_on_failure():
             validate_valuation_day(self._state, day)
             updated, mismatch = reconcile_paper_account(
                 self._state, self._broker.snapshot(), day=day, journal=self._journal,
@@ -189,11 +198,7 @@ class PaperSessionSteps:
                         )
                 self._restore_cancels()
                 self.checkpoint()
-            completed = True
             return mismatch
-        finally:
-            if not completed:
-                self._state = replace(self._state, stop=replace(self._state.stop, is_frozen=True))
 
     def _restore_cancels(self) -> None:
         orders = {order.order_id: order for order in self._broker.snapshot().orders}
@@ -217,6 +222,8 @@ class PaperSessionSteps:
         )
 
     def cancel_buy(self, order_id: str, symbol: str, day: date) -> None:
+        if day in self._state.missed_days:
+            raise ValueError("paper phase was missed and cannot be replayed")
         order = next((item for item in self._broker.snapshot().orders if item.order_id == order_id), None)
         if order is None or order.intent.symbol != symbol or order.intent.side is not Side.BUY:
             raise ValueError("invalid paper buy cancellation")
@@ -262,13 +269,8 @@ class PaperSessionSteps:
             )
             self.checkpoint()
             return
-        cancelled = False
-        try:
+        with self._freeze_on_failure():
             self._broker.cancel(order_id)
-            cancelled = True
-        finally:
-            if not cancelled:
-                self._state = replace(self._state, stop=replace(self._state.stop, is_frozen=True))
         self._state = replace(self._state, pending_cancels=())
         self.checkpoint()
         self.reconcile(day)
@@ -306,10 +308,12 @@ class PaperSessionSteps:
                 limits=self.limits, fee_rate=self._fee_rate, make_id=self._make_id,
             )
         else:
-            intents, skipped = plan_paper_exits(
+            intents, skipped, manual = plan_paper_exits(
                 self._state, self._broker.snapshot(), phase=phase, day=day, market=market,
                 make_id=self._make_id,
             )
+            if manual:
+                self.hold_symbols(manual)
         self._state = replace(self._state, skipped=(
             *self._state.skipped, *((day, phase, symbol, reason) for symbol, reason in skipped),
         ))
@@ -324,16 +328,11 @@ class PaperSessionSteps:
     def dispatch(self, intent: IntentSnapshot) -> None:
         if self._market is None:
             raise ValueError("paper market input is missing")
-        completed = False
-        try:
+        with self._freeze_on_failure():
             result = dispatch_intent(
                 intent, state=self, journal=self._journal, client=self,
                 guard=PaperGuard(self, self._market),
             )
-            completed = True
-        finally:
-            if not completed:
-                self._state = replace(self._state, stop=replace(self._state.stop, is_frozen=True))
         if result.stop_reason is not None and intent.details is not None:
             self._state = replace(self._state, skipped=(
                 *self._state.skipped,
@@ -342,15 +341,10 @@ class PaperSessionSteps:
             self.checkpoint()
 
     def finish_phase(self, phase: Phase, day: date) -> None:
-        completed = False
-        try:
+        with self._freeze_on_failure():
             if phase is Phase.AFTER_CLOSE:
                 self._mark_to_market(day)
             self.checkpoint()
-            completed = True
-        finally:
-            if not completed:
-                self._state = replace(self._state, stop=replace(self._state.stop, is_frozen=True))
 
     def record_missed_day(self, day: date) -> None:
         self._state = replace(self._state, missed_days=self._state.missed_days | {day})

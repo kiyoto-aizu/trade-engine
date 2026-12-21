@@ -34,6 +34,14 @@ PRODUCTION_WINDOW = 120
 FUTURE_BUSINESS_DAYS = 10
 
 
+class SwingBusinessCalendar:
+    def __init__(self, calendar: BusinessCalendarPort) -> None:
+        self._calendar = calendar
+
+    def business_days(self, start: date, end: date) -> frozenset[date]:
+        return business_days_from_calendar(self._calendar.categories(start, end), start, end)
+
+
 @dataclass(frozen=True)
 class MarketInputResult:
     signal_input: SignalInput | None

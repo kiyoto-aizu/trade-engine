@@ -109,6 +109,38 @@ def test_missing_signal_or_held_symbol_does_not_block_other_exits():
         market(), signal=None, tick_groups={other: TickGroup.STANDARD},
         price_limits={other: (Decimal("80"), Decimal("130"))},
     )
-    planned, _ = plan_paper_exits(state, account, phase=Phase.PRE_OPEN, day=DAYS[1],
-                                  market=data, make_id=lambda: "sell")
+    planned, _, _ = plan_paper_exits(state, account, phase=Phase.PRE_OPEN, day=DAYS[1],
+                                     market=data, make_id=lambda: "sell")
     assert len(planned) == 1 and planned[0].symbol == other
+
+
+def test_exit_target_is_rounded_to_current_tick_group():
+    state = PaperSessionState(PaperLedger(Decimal("0"), {SYMBOL: 100}), Decimal("123750"))
+    account = client(PaperBrokerState(Decimal("0"), positions=(
+        PaperPosition(SYMBOL, 100, DAYS[0], Decimal("1200"), Decimal("1237.5")),
+    ))).snapshot()
+    data = replace(market(), price_limits={SYMBOL: (Decimal("1000"), Decimal("1500"))})
+    planned, skipped, manual = plan_paper_exits(
+        state, account, phase=Phase.PRE_OPEN, day=DAYS[1], market=data, make_id=lambda: "sell",
+    )
+    assert planned[0].details.price == Decimal("1238")
+    assert skipped == () and not manual
+
+
+def test_invalid_symbol_limits_hold_only_that_symbol():
+    other = code(2)
+    state = PaperSessionState(PaperLedger(Decimal("0"), {SYMBOL: 100, other: 100}), Decimal("20000"))
+    account = client(PaperBrokerState(Decimal("0"), positions=(
+        PaperPosition(SYMBOL, 100, DAYS[0], Decimal("100"), Decimal("103")),
+        PaperPosition(other, 100, DAYS[0], Decimal("100"), Decimal("103")),
+    ))).snapshot()
+    data = replace(
+        market(), tick_groups={SYMBOL: TickGroup.STANDARD, other: TickGroup.STANDARD},
+        price_limits={SYMBOL: (Decimal("80.5"), Decimal("130")), other: (Decimal("80"), Decimal("130"))},
+    )
+    planned, skipped, manual = plan_paper_exits(
+        state, account, phase=Phase.PRE_OPEN, day=DAYS[1], market=data, make_id=lambda: "sell",
+    )
+    assert [item.symbol for item in planned] == [other]
+    assert manual == frozenset({SYMBOL})
+    assert (SYMBOL, ReasonCode.MANUAL_REQUIRED) in skipped

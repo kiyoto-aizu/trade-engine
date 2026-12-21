@@ -19,6 +19,14 @@ class SyntheticBusinessCalendar:
             for offset in range((end - start).days + 1)
         }
 
+    def business_days(self, start: date, end: date) -> frozenset[date]:
+        categories = self.categories(start, end)
+        if any(start + timedelta(days=offset) not in categories
+               or categories[start + timedelta(days=offset)] not in {0, 1, 2, 3}
+               for offset in range((end - start).days + 1)):
+            raise ValueError("incomplete synthetic calendar")
+        return frozenset(day for day, category in categories.items() if category in {1, 2})
+
 
 def make_business_days(count: int, start: date = START) -> tuple[date, ...]:
     days: list[date] = []

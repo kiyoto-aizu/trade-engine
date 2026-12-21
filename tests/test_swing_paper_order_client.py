@@ -131,6 +131,36 @@ def test_fraction_hold_reaches_real_session_before_planning():
     assert "plan-entries" not in steps.events
 
 
+def test_missing_bar_holds_working_order_without_blocking_other_fills():
+    position = PaperPosition(SYMBOL, 100, DAYS[0], Decimal("100"), Decimal("103"))
+    other = code(2)
+    other_position = replace(position, symbol=other)
+    broker = client(PaperBrokerState(Decimal("0"), positions=(position, other_position)))
+    broker.send(intent("sell", Side.SELL, OrderType.LIMIT, "103"))
+    broker.send(replace(intent("other", Side.SELL, OrderType.LIMIT, "103"), symbol=other))
+    broker = client(replace(broker.snapshot(), manual_symbols=frozenset({SYMBOL})))
+    bar = replace(make_bar(other, DAYS[0], "100"), high=Decimal("105"))
+    bars = {other: bar}
+    groups = {other: TickGroup.STANDARD}
+    limits = {other: LIMITS[SYMBOL]}
+    broker.prepare_day(day=DAYS[0], bars=bars, tick_groups=groups, price_limits=limits)
+    assert (SYMBOL, DAYS[0]) in broker.snapshot().unverified_action_days
+    for stage in PaperStage:
+        broker.simulate(stage=stage, day=DAYS[0], bars=bars, business_days=DAYS,
+                        tick_groups=groups, price_limits=limits)
+    assert broker.snapshot().orders[0].status is OrderStatus.WORKING
+    assert broker.snapshot().orders[1].status is OrderStatus.FILLED
+    broker = client(replace(broker.snapshot(), manual_symbols=frozenset()))
+    assert broker.send(intent("new", Side.SELL, OrderType.LIMIT, "103")).outcome is SendOutcome.REJECTED
+    with pytest.raises(ValueError, match="manual intervention"):
+        broker.cancel(broker.snapshot().orders[0].order_id)
+    broker.prepare_day(day=DAYS[1], bars={SYMBOL: make_bar(SYMBOL, DAYS[1], "100")},
+                       tick_groups=GROUPS, price_limits=LIMITS)
+    assert SYMBOL in broker.snapshot().manual_symbols
+    broker.simulate(stage=PaperStage.OPEN, day=DAYS[1], bars={}, business_days=DAYS, tick_groups={})
+    assert broker.snapshot().orders[0].status is OrderStatus.WORKING
+
+
 def test_action_expired_buy_cannot_be_chased_even_after_restore():
     broker = client()
     broker.send(intent("old", Side.BUY, OrderType.OPEN_LIMIT_MORNING, "100", day=DAYS[1]))
@@ -205,6 +235,9 @@ def test_normal_day_and_catchup_use_same_broker_without_retroactive_orders():
 
         def hold_symbols(self, symbols):
             raise AssertionError("unexpected manual symbol")
+
+        def held_symbols(self):
+            return frozenset()
 
         def record_catchup_close(self, day):
             pass

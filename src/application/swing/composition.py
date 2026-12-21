@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 
-from src.application.jquants_canonical_input import BusinessCalendarPort
+from src.application.swing.calendar_validation import BusinessCalendarPort
 from src.application.swing.paper_session_models import PaperRiskLimits, PaperSessionState
 from src.application.swing.paper_session_ports import PaperPhaseInputProvider
 from src.application.swing.session_usecase import SwingSessionUseCase

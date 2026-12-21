@@ -102,8 +102,9 @@ class SwingPaperOrderClient:
             raise ValueError("invalid paper intent")
         if any(order.intent.intent_id == intent.intent_id for order in self._state.orders):
             raise ValueError("paper intent already exists")
-        if intent.symbol in self._state.manual_symbols or (
-            intent.side is Side.BUY and self._state.manual_symbols
+        held = self._state.manual_symbols | {symbol for symbol, _ in self._state.unverified_action_days}
+        if intent.symbol in held or (
+            intent.side is Side.BUY and held
         ):
             return SendResult(SendOutcome.REJECTED)
         if not self._can_accept(intent):
@@ -165,7 +166,9 @@ class SwingPaperOrderClient:
             if order.order_id == order_id:
                 if order.status is not OrderStatus.WORKING:
                     raise ValueError("paper order is not working")
-                if order.intent.symbol in self._state.manual_symbols:
+                if order.intent.symbol in self._state.manual_symbols or any(
+                    symbol == order.intent.symbol for symbol, _ in self._state.unverified_action_days
+                ):
                     raise ValueError("paper symbol requires manual intervention")
                 order = replace(order, status=OrderStatus.CANCELLED)
                 found = True
@@ -177,11 +180,13 @@ class SwingPaperOrderClient:
     def prepare_day(
         self, *, day: date, bars: Mapping[str, DailyBar], tick_groups: Mapping[str, TickGroup],
         price_limits: Mapping[str, tuple[Decimal, Decimal]],
+        manual_symbols: frozenset[str] = frozenset(),
     ) -> frozenset[str]:
         """寄付前に権利落ちを反映し、既存注文を失効させる。"""
         previous = self._state
         updated = prepare_paper_day(
             previous, day=day, bars=bars, tick_groups=tick_groups, price_limits=price_limits,
+            manual_symbols=manual_symbols,
         )
         approximated = updated.approximated_actions - previous.approximated_actions
         affected = {position.trade_id for position in previous.positions
@@ -242,6 +247,8 @@ class SwingPaperOrderClient:
         for index, order in enumerate(orders):
             details = order.intent.details
             if order.status is not OrderStatus.WORKING or details is None or day < details.target_day:
+                continue
+            if any(symbol == order.intent.symbol for symbol, _ in self._state.unverified_action_days):
                 continue
             if day > details.expires_on:
                 orders[index] = replace(order, status=OrderStatus.EXPIRED)
