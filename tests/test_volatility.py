@@ -12,7 +12,6 @@ from src.domain.volatility import (
     stop_loss_multiplier,
 )
 from src.domain.models import PriceLimit, TradeSignal
-from src.application.backtest_usecase import _adjust_backtest_quantity
 
 
 def test_true_range_uses_the_largest_of_three_ranges():
@@ -49,13 +48,6 @@ def test_quantity_adjustment_skips_danger_and_reduces_caution():
     assert adjust_quantity_for_volatility(300, VolatilityLevel.CAUTION, 100) == 100
     assert adjust_quantity_for_volatility(300, VolatilityLevel.DANGER, 100) == 0
     assert adjust_quantity_for_volatility(300, VolatilityLevel.DANGER, 100, danger_action="minimum") == 100
-
-
-def test_backtest_quantity_uses_the_same_atr_adjustment():
-    bars = [DailyBar(high=101, low=99, close=100)] * 13
-    bars.append(DailyBar(high=105, low=95, close=100))
-
-    assert _adjust_backtest_quantity(300, bars) == 0
 
 
 @pytest.mark.parametrize(

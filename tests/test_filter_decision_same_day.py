@@ -1,9 +1,6 @@
 import sqlite3
 from datetime import date, datetime, time, timedelta
 
-from src.application.backtest_usecase import simulate_timeseries_backtest
-from src.config import config
-from src.domain.market_regime import MarketRegime
 from src.infrastructure.persistence.filter_decision_repository import FilterDecisionRepository
 
 DAY = datetime(2026, 9, 11, 10, 0)
@@ -137,41 +134,6 @@ def test_summaries_and_period_aggregation_show_both_bases(tmp_path):
     assert summary["count"] == 0
     assert summary["same_day"]["count"] == 1
     assert summary["same_day"]["by_event_type"]["ATR_DANGER_SKIP"]["pnl_before_cost_total"] == -200.0
-
-
-def test_backtest_daily_events_use_simulated_close_time_and_finalize_same_day(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "RSI_PERIOD", 2)
-    monkeypatch.setattr(config, "RSI_MINIMUM_CLOSES", 5)
-    dated_history = {
-        "7203": {
-            "2026-09-01": 90.0, "2026-09-02": 90.0, "2026-09-03": 90.0, "2026-09-04": 90.0,
-            "2026-09-05": 90.0, "2026-09-06": 92.0, "2026-09-07": 120.0, "2026-09-08": 98.0,
-        },
-    }
-    regimes = {date_text: MarketRegime.DANGER for date_text in dated_history["7203"]}
-    path = tmp_path / "filter_decisions.sqlite3"
-    repository = FilterDecisionRepository(path)
-
-    simulate_timeseries_backtest(
-        {"2026-09-06": ["7203"], "2026-09-07": ["7203"]},
-        dated_history,
-        starting_cash=10_000.0,
-        qty_per_trade=100,
-        close_at_eod=False,
-        market_regime_by_date=regimes,
-        filter_decision_repository=repository,
-    )
-
-    event = repository.load_open_events("backtest")[0]
-    assert not event["occurred_at"].endswith("T00:00:00")
-    assert event["occurred_at"].endswith("T15:30:00")
-    row = _row(path, event["id"])
-    assert row["same_day_finalized_at"] is not None
-    assert row["same_day_data_quality"] == "DAILY_REPLAY_NO_INTRADAY"
-    assert row["status"] == "observing"
-    summary = repository.summarize_finalized_events(date(2026, 9, 6), date(2026, 9, 8), "backtest")
-    assert summary["same_day"]["count"] == 0
-    assert summary["same_day"]["excluded_daily_replay_count"] >= 1
 
 
 def test_trading_usecase_board_unavailable_and_report_shows_both_bases(tmp_path):

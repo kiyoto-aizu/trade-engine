@@ -1,5 +1,7 @@
 # 詳細設計書 10 市場分析・MarketRegime
 
+> Issue #82 で旧バックテストCLIは廃止済みです。以下のバックテストに関する記述は旧方式の記録です。
+
 > 状態: 現行    最終更新: 2026-10-08
 > 起動: `run_adx_analysis.py`、`run_atr_ratio_analysis.py`、`run_vix_analysis.py`、`run_market_regime.py`、`run_market_volatility_analysis.py`    関連: [03 取引ループ](./03-trading-loop-design.md)、[05 バックテスト](./05-backtest-design.md)、[設定項目](../reference/config-reference.md)
 

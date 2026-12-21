@@ -7,6 +7,30 @@ from src.infrastructure.market_data import yahoo_daily_bar_cache
 from src.infrastructure.market_data.yahoo_backtest_history_client import calculate_required_fetch_days
 
 
+def test_fetch_yahoo_history_reads_live_response(monkeypatch):
+    class DummyResponse:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+        def read(self):
+            return b'{"chart":{"result":[{"indicators":{"quote":[{"close":[100.0, 101.0, null, 103.0]}]}}]}}'
+
+    monkeypatch.setattr("requests.get", lambda *args, **kwargs: DummyResponse())
+    history = yahoo_backtest_history_client.fetch_yahoo_history(["7203"], days=4)
+    assert history["7203"] == [100.0, 101.0, 103.0]
+
+
+def test_load_history_from_csv(tmp_path):
+    from src.infrastructure.persistence.backtest_input_repository import load_history
+
+    csv_path = tmp_path / "history.csv"
+    csv_path.write_text("symbol,close\n7203,100\n7203,101\n7203,102\n", encoding="utf-8")
+    assert load_history(csv_path)["7203"] == [100.0, 101.0, 102.0]
+
+
 def test_calculate_required_fetch_days_anchors_range_to_earliest_simulation_date():
     assert calculate_required_fetch_days(
         date(2026, 9, 7),

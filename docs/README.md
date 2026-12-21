@@ -34,7 +34,7 @@
 | 分足売買代金欠損診断 | `diagnose_missing_turnover_by_minute_bars.py` | [14 診断・保守](./detail_design/14-diagnostics-and-maintenance-design.md) | 4章 | 現行 |
 | ADX分析 | `run_adx_analysis.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
 | ATR比率分析 | `run_atr_ratio_analysis.py` | [10 市場分析](./detail_design/10-market-analysis-design.md) | 4章 | 現行 |
-| バックテスト | `run_backtest.py` | [05 バックテスト](./detail_design/05-backtest-design.md) | 4章 | 現行 |
+| バックテスト（旧方式） | 廃止 | [05 バックテスト](./detail_design/05-backtest-design.md) | 4章 | 廃止 |
 | 日次分析 | 廃止 | [08 日次分析](./detail_design/08-daily-analysis-design.md)、[03b 価格帯別トレンド答え合わせ](./detail_design/03b-price-band-trend-check.md) | 4章 | 廃止 |
 | 日次日記 | 廃止 | [11 日次日記](./detail_design/11-daily-diary-design.md) | 4章 | 廃止 |
 | J-Quants V2取得クライアント | 後続取得処理から利用 | [15 J-Quants V2取得クライアント](./detail_design/15-jquants-v2-client.md) | 4章 | 一部未反映 |

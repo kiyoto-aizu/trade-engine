@@ -42,7 +42,6 @@ trade-engine/
 
 ```text
 run_adx_analysis.py               run_atr_ratio_analysis.py
-run_backtest.py
 run_daily_task_check.py           run_daily_task_plan.py
 run_filtering.py                  run_filtering_override.py
 run_midday_filtering.py           
@@ -212,11 +211,9 @@ class EvaluateSymbolUseCase:
 - サービス起動とバッチ実行で初期化プロセスが異なる場合
 - Webhook など、外部トリガーが専用起動フローを必要とする場合
 
-### 現状の例外（行数実測 2026-10-04）
+### 過去の例外
 
-| ファイル | 行数 | 方針 | 薄くない処理・移設/終了時の対応 |
-|---|---:|---|---|
-| `run_backtest.py` | 199行 | **例外（廃止予定）** | 旧エンジンのCLI。ADR-0007 Phase 6の旧エンジン廃止まで現状維持し、applicationへの移設は行わない。 |
+旧バックテストのCLIは Issue #82 で廃止しました。
 
 - 解消（2026-10-04）: `run_filtering.py`の板/出来高キャッシュをinfrastructureへ、価格帯別フィルタ実行制御を`PriceBandFilteringUseCase`へ移設した。`run_filtering_override.py`のentrypoint間importも解消し、両entrypointは`BoardRepository`・共通ロギング・`notify_daily`を直接利用する。
 - 更新（2026-10-06）: 通常・価格帯別の対象収集と逐次評価は`PriceBandFilteringUseCase`、並列板取得・同一銘柄の要求統合・登録解除待ちは`RegistrationAwareBoardCache`が担当する。判定条件は変更しない。
