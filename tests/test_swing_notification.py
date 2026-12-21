@@ -1,7 +1,6 @@
 from copy import deepcopy
 from dataclasses import replace
 from datetime import date
-from decimal import Decimal
 
 import pytest
 import requests
@@ -94,8 +93,26 @@ def test_each_critical_trigger_and_deduplication(setup, reason):
     restarted = SwingNotificationService(sender, state)
     assert restarted.critical(reason, **args) is DeliveryResult.SUPPRESSED
     assert restarted.critical(reason, **{**args, "stop": StopStage.FREEZE}) is DeliveryResult.SENT
-    assert restarted.resolve(reason) is DeliveryResult.SENT
+    assert restarted.resolve(reason) is DeliveryResult.RESOLVED
     assert restarted.critical(reason, **args) is DeliveryResult.SENT
+
+
+def test_resolve_save_failure_keeps_active_critical_and_blocks_recurrence(setup):
+    service, sender, state = setup
+    args = dict(mode=Mode.PAPER, stop=StopStage.HALT_NEW_ENTRIES)
+    assert service.critical(CriticalReason.MANUAL_REQUIRED, **args) is DeliveryResult.SENT
+    original_save = state.save
+
+    def fail_save(value):
+        raise OSError("private-path")
+
+    state.save = fail_save
+    assert service.resolve(CriticalReason.MANUAL_REQUIRED) is DeliveryResult.FAILED
+    state.save = original_save
+    assert state.value.active_critical[CriticalReason.MANUAL_REQUIRED] == (
+        Mode.PAPER, StopStage.HALT_NEW_ENTRIES,
+    )
+    assert service.critical(CriticalReason.MANUAL_REQUIRED, **args) is DeliveryResult.SUPPRESSED
 
 
 def test_lock_skip_only_after_consecutive_skips(setup):
@@ -170,21 +187,37 @@ def test_weekly_and_human_operations(setup):
     assert service.weekly(weekly) is DeliveryResult.SENT
     assert [channel for channel, _ in sender.messages] == [Channel.DAILY, Channel.ANALYSIS]
     assert "平均保有6.2日" in sender.messages[-1][1]
+    assert service.weekly(weekly) is DeliveryResult.SUPPRESSED
     with pytest.raises(ValueError):
         service.weekly(replace(weekly, day=date(2026, 12, 18)))
 
 
+def test_fill_id_prevents_duplicate_send(setup):
+    service, sender, _ = setup
+    args = dict(kind=FillKind.BUY, partial=False, mode=Mode.PAPER,
+                stop=StopStage.NORMAL, slots_used=1, slots_total=3)
+    assert service.fill(**args, fill_id="fill-001") is DeliveryResult.SENT
+    assert service.fill(**args, fill_id="fill-001") is DeliveryResult.SUPPRESSED
+    assert len(sender.messages) == 1
+
+
 def test_only_allowlisted_aggregate_data_reaches_messages(setup, daily):
     service, sender, _ = setup
-    # Source data can contain private fields; only explicitly selected aggregates enter the DTO.
-    source = {"symbol": "ZX90", "price": Decimal("1234.56"), "amount": Decimal("987654.32")}
     assert service.daily(daily, evening_final=True) is DeliveryResult.SENT
     assert service.fill(FillKind.BUY, partial=True, mode=Mode.PAPER, stop=StopStage.NORMAL,
                         slots_used=2, slots_total=3) is DeliveryResult.SENT
     assert service.critical(CriticalReason.MANUAL_REQUIRED, mode=Mode.PAPER,
                             stop=StopStage.NORMAL) is DeliveryResult.SENT
     for _, message in sender.messages:
-        assert all(str(secret) not in message for secret in source.values())
+        assert "ZX90" not in message
+        assert "1234.56" not in message
+        assert "987654.32" not in message
+    with pytest.raises(TypeError):
+        DailySummary(
+            date(2026, 12, 18), Mode.PAPER, StopStage.NORMAL, 2, 3, (9,), 2, 1, 32,
+            ((ReasonCode.SLOT_FULL, 1),), 1, 0, DataStatus.OK, date(2026, 12, 18),
+            symbol="ZX90", price=1234.56, amount=987654.32,
+        )
     with pytest.raises(ValueError):
         format_daily(replace(daily, skipped=(("ZX90", 1),)), 0)
     with pytest.raises(ValueError):
@@ -210,5 +243,22 @@ def test_shared_transport_never_logs_webhook_or_response(monkeypatch, caplog):
 
     monkeypatch.setattr(slack_notify.requests, "post", fail)
     assert not slack_notify._send_slack_notify("safe", "private-webhook", "daily")
+    assert "private-webhook" not in caplog.text
+    assert "private-response" not in caplog.text
+    assert "RequestException" in caplog.text
+
+
+def test_shared_transport_logs_only_exception_type_and_status(monkeypatch, caplog):
+    monkeypatch.setattr(slack_notify.config, "_is_test_runtime", lambda: False)
+    error = requests.HTTPError("private-webhook")
+    error.response = type("Response", (), {"status_code": 500, "text": "private-response"})()
+
+    def fail(*args, **kwargs):
+        raise error
+
+    monkeypatch.setattr(slack_notify.requests, "post", fail)
+    assert not slack_notify._send_slack_notify("safe", "private-webhook", "critical")
+    assert "HTTPError" in caplog.text
+    assert "status=500" in caplog.text
     assert "private-webhook" not in caplog.text
     assert "private-response" not in caplog.text

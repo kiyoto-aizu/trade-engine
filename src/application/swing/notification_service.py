@@ -1,6 +1,7 @@
 """Notification orchestration independent of the F2 trading state."""
 
 from dataclasses import dataclass, field
+from copy import deepcopy
 from datetime import date
 from enum import StrEnum
 import logging
@@ -24,6 +25,7 @@ class DeliveryResult(StrEnum):
     SENT = "SENT"
     SUPPRESSED = "SUPPRESSED"
     FAILED = "FAILED"
+    RESOLVED = "RESOLVED"
 
 
 @dataclass
@@ -31,6 +33,8 @@ class NotificationState:
     active_critical: dict[CriticalReason, tuple[Mode, StopStage]] = field(default_factory=dict)
     failed_notifications: int = 0
     last_daily: date | None = None
+    last_weekly: date | None = None
+    sent_fills: set[str] = field(default_factory=set)
 
 
 class NotificationStatePort(Protocol):
@@ -55,6 +59,7 @@ class SwingNotificationService:
             state = self._state.load()
             return NotificationState(
                 dict(state.active_critical), state.failed_notifications, state.last_daily,
+                state.last_weekly, set(state.sent_fills),
             )
         except Exception:
             logger.error("F2 notification state load failed: NOTIFICATION_STATE_FAILED")
@@ -97,15 +102,36 @@ class SwingNotificationService:
         return DeliveryResult.SENT if self._save(state) else DeliveryResult.FAILED
 
     def fill(self, kind: FillKind, *, partial: bool, mode: Mode, stop: StopStage,
-             slots_used: int, slots_total: int) -> DeliveryResult:
+             slots_used: int, slots_total: int, fill_id: str | None = None) -> DeliveryResult:
         message = format_fill(kind, partial, mode, stop, slots_used, slots_total)
-        return self._ordinary(Channel.DAILY, message)
+        state = self._load()
+        if state is None:
+            return DeliveryResult.FAILED
+        if fill_id is not None:
+            if not isinstance(fill_id, str) or not fill_id:
+                raise ValueError("invalid fill id")
+            if fill_id in state.sent_fills:
+                return DeliveryResult.SUPPRESSED
+        sent = self._send(Channel.DAILY, message, state)
+        if sent is not True:
+            return DeliveryResult.FAILED
+        if fill_id is not None:
+            state.sent_fills.add(fill_id)
+        return DeliveryResult.SENT if self._save(state) else DeliveryResult.FAILED
 
     def human_action(self, action: HumanAction, *, mode: Mode, stop: StopStage) -> DeliveryResult:
         return self._ordinary(Channel.DAILY, format_human_action(action, mode, stop))
 
     def weekly(self, summary: WeeklySummary) -> DeliveryResult:
-        return self._ordinary(Channel.ANALYSIS, format_weekly(summary))
+        state = self._load()
+        if state is None:
+            return DeliveryResult.FAILED
+        if state.last_weekly == summary.day:
+            return DeliveryResult.SUPPRESSED
+        if not self._send(Channel.ANALYSIS, format_weekly(summary), state):
+            return DeliveryResult.FAILED
+        state.last_weekly = summary.day
+        return DeliveryResult.SENT if self._save(state) else DeliveryResult.FAILED
 
     def _ordinary(self, channel: Channel, message: str) -> DeliveryResult:
         state = self._load()
@@ -114,8 +140,8 @@ class SwingNotificationService:
         return DeliveryResult.SENT if self._send(channel, message, state) else DeliveryResult.FAILED
 
     def critical(self, reason: CriticalReason, *, mode: Mode, stop: StopStage,
-                 final: bool = True, lock_skips: int = 0) -> DeliveryResult:
-        message = format_critical(reason, mode, stop)
+                 final: bool = True, lock_skips: int = 0, slot: int | None = None) -> DeliveryResult:
+        message = format_critical(reason, mode, stop, slot)
         if type(final) is not bool or type(lock_skips) is not int or lock_skips < 0:
             raise ValueError("invalid critical event")
         if not final or (reason is CriticalReason.LOCK_SKIPPED and lock_skips < 2):
@@ -138,5 +164,8 @@ class SwingNotificationService:
             return DeliveryResult.FAILED
         if reason not in state.active_critical:
             return DeliveryResult.SUPPRESSED
-        del state.active_critical[reason]
-        return DeliveryResult.SENT if self._save(state) else DeliveryResult.FAILED
+        resolved = deepcopy(state)
+        del resolved.active_critical[reason]
+        if not self._save(resolved):
+            return DeliveryResult.FAILED
+        return DeliveryResult.RESOLVED

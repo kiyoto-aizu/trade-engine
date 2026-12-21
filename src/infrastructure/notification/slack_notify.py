@@ -112,8 +112,14 @@ def _send_slack_notify(message: str, webhook_url: str, channel_label: str) -> bo
         response = requests.post(webhook_url, json=payload, timeout=10)
         response.raise_for_status()
         return True
-    except requests.RequestException:
-        logger.error("❌ Slack送信失敗(%s)", channel_label)
+    except requests.RequestException as e:
+        status_code = getattr(getattr(e, "response", None), "status_code", None)
+        if status_code is not None:
+            logger.error("❌ Slack送信失敗(%s) type=%s status=%s",
+                         channel_label, type(e).__name__, status_code)
+        else:
+            logger.error("❌ Slack送信失敗(%s) type=%s",
+                         channel_label, type(e).__name__)
         return False
 
 

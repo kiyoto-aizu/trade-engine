@@ -5,7 +5,7 @@ from datetime import date
 from enum import StrEnum
 from math import isfinite
 
-from src.domain.swing.models import ReasonCode
+from src.domain.swing.models import F2_PARAMS_V1, ReasonCode
 
 
 class Mode(StrEnum):
@@ -52,6 +52,8 @@ class CriticalReason(StrEnum):
     MISSED_PHASE = "MISSED_PHASE"
     LOCK_SKIPPED = "LOCK_SKIPPED"
     SAVE_FAILED = "SAVE_FAILED"
+    ACCOUNT_MISMATCH = "ACCOUNT_MISMATCH"
+    ORDER_REJECTED = "ORDER_REJECTED"
 
 
 def _count(value: int) -> None:
@@ -120,7 +122,7 @@ def format_daily(summary: DailySummary, failed_notifications: int) -> str:
     if not isinstance(summary.holding_days, tuple):
         raise ValueError("holding days must be a tuple")
     for day in summary.holding_days:
-        if type(day) is not int or not 1 <= day <= 366:
+        if type(day) is not int or not 1 <= day <= F2_PARAMS_V1.max_holding_days:
             raise ValueError("invalid holding day")
     if len(summary.holding_days) > summary.slots_used:
         raise ValueError("holdings exceed used slots")
@@ -164,13 +166,19 @@ def format_human_action(action: HumanAction, mode: Mode, stop: StopStage) -> str
     return f"[F2 操作] {action.value} {_context(mode, stop)}"
 
 
-def format_critical(reason: CriticalReason, mode: Mode, stop: StopStage) -> str:
+def format_critical(reason: CriticalReason, mode: Mode, stop: StopStage,
+                    slot: int | None = None) -> str:
     if not isinstance(reason, CriticalReason):
         raise ValueError("invalid critical reason")
-    guidance = " kabu STATIONで未約定の買付を確認してください。" if stop in {
+    if slot is not None:
+        _count(slot)
+        if slot > 3:
+            raise ValueError("invalid slot")
+    guidance = " kabu STATIONで未約定の買付を確認してください。" if mode is Mode.LIVE and stop in {
         StopStage.EMERGENCY_STOP, StopStage.FREEZE
     } else ""
-    return f"[F2 異常] {reason.value} が発生しました。確認が必要です。{guidance} {_context(mode, stop)}"
+    slot_text = f" 枠{slot}" if slot is not None else ""
+    return f"[F2 異常]{slot_text} {reason.value} が発生しました。確認が必要です。{guidance} {_context(mode, stop)}"
 
 
 def format_weekly(summary: WeeklySummary) -> str:

@@ -1,14 +1,16 @@
 """F2 adapter for the shared Slack transport."""
 
-from src.application.swing.notification_service import Channel
 from src.infrastructure.notification import slack_notify
 
 
 class SwingSlackSender:
-    def send(self, channel: Channel, message: str) -> bool:
+    def send(self, channel, message: str) -> bool:
         senders = {
-            Channel.DAILY: slack_notify.notify_daily,
-            Channel.CRITICAL: slack_notify.notify_critical,
-            Channel.ANALYSIS: slack_notify.notify_analysis,
+            "daily": slack_notify.notify_daily,
+            "critical": slack_notify.notify_critical,
+            "analysis": slack_notify.notify_analysis,
         }
-        return senders[channel](message)
+        channel_name = channel.value if hasattr(channel, "value") else str(channel)
+        if channel_name not in senders:
+            raise ValueError("invalid notification channel")
+        return senders[channel_name](message)
