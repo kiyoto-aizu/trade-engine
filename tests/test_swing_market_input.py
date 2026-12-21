@@ -6,8 +6,8 @@ import pyarrow as pa
 import pytest
 
 from src.application.jquants_canonical_input import JQuantsCanonicalInputUseCase
-from src.application.swing.market_input import SwingMarketInput
-from src.domain.jquants_consumer_contract import VERIFY_BROKEN, DayObservation
+from src.application.swing.market_input import SwingBusinessCalendar, SwingMarketInput
+from src.domain.jquants_consumer_contract import ConsumerContractError, VERIFY_BROKEN, DayObservation
 from src.domain.jquants_business_calendar import BusinessCalendarError
 from src.domain.swing.models import F2_PARAMS_V1, ListedPeriod, MasterRow, ReasonCode, SignalMode
 from src.domain.swing.universe import (
@@ -67,6 +67,15 @@ class Reader:
                 "Mkt": "0111", "ProdCat": "011",
             }
         return pa.Table.from_pylist([row]).select(columns)
+
+
+def test_swing_calendar_adapter_checks_complete_canonical_calendar():
+    calendar = Calendar()
+    adapter = SwingBusinessCalendar(calendar)
+    assert adapter.business_days(DAYS[0], DAYS[2]) == frozenset(DAYS[:3])
+    calendar.missing.add(DAYS[1])
+    with pytest.raises(ConsumerContractError):
+        adapter.business_days(DAYS[0], DAYS[2])
 
 
 def build():
