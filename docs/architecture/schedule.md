@@ -19,7 +19,7 @@
 | 時刻 | 機能 | 起動スクリプト | 通知先 |
 |---|---|---|---|
 | 07:30 | 分足バックフィル | `scripts/tasks/run_minute_backfill.ps1` | `analysis` |
-| 08:00 | バックテスト | `scripts/tasks/run_backtest.ps1` | `analysis` |
+| 08:00 | バックテスト（廃止済み） | なし | - |
 | 09:00 | 上場銘柄マスタ更新 | `scripts/tasks/run_update_listed_securities_master.ps1` | `daily` |
 | 10:00 | 週次分析 | `scripts/tasks/run_weekly_analysis.ps1` | `analysis` |
 
