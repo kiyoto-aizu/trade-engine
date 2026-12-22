@@ -13,6 +13,7 @@ from src.application.swing.notification_format import (
 )
 
 logger = logging.getLogger(__name__)
+MAX_FILL_ID_LENGTH = 128
 
 
 class Channel(StrEnum):
@@ -34,7 +35,7 @@ class NotificationState:
     failed_notifications: int = 0
     last_daily: date | None = None
     last_weekly: date | None = None
-    sent_fills: set[str] = field(default_factory=set)
+    sent_fills: tuple[str, ...] = ()
 
 
 class NotificationStatePort(Protocol):
@@ -59,7 +60,7 @@ class SwingNotificationService:
             state = self._state.load()
             return NotificationState(
                 dict(state.active_critical), state.failed_notifications, state.last_daily,
-                state.last_weekly, set(state.sent_fills),
+                state.last_weekly, tuple(state.sent_fills),
             )
         except Exception:
             logger.error("F2 notification state load failed: NOTIFICATION_STATE_FAILED")
@@ -85,6 +86,20 @@ class SwingNotificationService:
             return False
         return True
 
+    def _send_critical(self, message: str, state: NotificationState) -> bool:
+        sent = False
+        for _ in range(2):
+            try:
+                sent = self._sender.send(Channel.CRITICAL, message)
+            except Exception:
+                sent = False
+            if sent is True:
+                return True
+        logger.error("F2 notification failed: NOTIFICATION_SEND_FAILED channel=critical")
+        state.failed_notifications += 1
+        self._save(state)
+        return False
+
     def daily(self, summary: DailySummary, *, evening_final: bool) -> DeliveryResult:
         if type(evening_final) is not bool:
             raise ValueError("invalid evening final flag")
@@ -102,21 +117,19 @@ class SwingNotificationService:
         return DeliveryResult.SENT if self._save(state) else DeliveryResult.FAILED
 
     def fill(self, kind: FillKind, *, partial: bool, mode: Mode, stop: StopStage,
-             slots_used: int, slots_total: int, fill_id: str | None = None) -> DeliveryResult:
+             slots_used: int, slots_total: int, fill_id: str) -> DeliveryResult:
         message = format_fill(kind, partial, mode, stop, slots_used, slots_total)
         state = self._load()
         if state is None:
             return DeliveryResult.FAILED
-        if fill_id is not None:
-            if not isinstance(fill_id, str) or not fill_id:
-                raise ValueError("invalid fill id")
-            if fill_id in state.sent_fills:
-                return DeliveryResult.SUPPRESSED
+        if not isinstance(fill_id, str) or not fill_id or len(fill_id) > MAX_FILL_ID_LENGTH:
+            raise ValueError("invalid fill id")
+        if fill_id in state.sent_fills:
+            return DeliveryResult.SUPPRESSED
         sent = self._send(Channel.DAILY, message, state)
         if sent is not True:
             return DeliveryResult.FAILED
-        if fill_id is not None:
-            state.sent_fills.add(fill_id)
+        state.sent_fills = state.sent_fills + (fill_id,)
         return DeliveryResult.SENT if self._save(state) else DeliveryResult.FAILED
 
     def human_action(self, action: HumanAction, *, mode: Mode, stop: StopStage) -> DeliveryResult:
@@ -151,7 +164,7 @@ class SwingNotificationService:
             return DeliveryResult.FAILED
         if state.active_critical.get(reason) == (mode, stop):
             return DeliveryResult.SUPPRESSED
-        if not self._send(Channel.CRITICAL, message, state):
+        if not self._send_critical(message, state):
             return DeliveryResult.FAILED
         state.active_critical[reason] = (mode, stop)
         return DeliveryResult.SENT if self._save(state) else DeliveryResult.FAILED

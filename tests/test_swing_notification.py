@@ -73,7 +73,7 @@ def test_daily_always_reports_final_evening_including_no_trade(setup, daily, sta
 def test_fill_is_immediate_and_daily(setup, kind, partial):
     service, sender, _ = setup
     assert service.fill(kind, partial=partial, mode=Mode.LIVE, stop=StopStage.FREEZE,
-                        slots_used=2, slots_total=3) is DeliveryResult.SENT
+                        slots_used=2, slots_total=3, fill_id=f"{kind.value}-{partial}") is DeliveryResult.SENT
     channel, message = sender.messages[0]
     assert channel is Channel.DAILY
     assert ("部分約定" if partial else "約定") in message
@@ -134,6 +134,29 @@ def test_failed_send_is_recorded_and_reported_on_next_successful_daily(setup, da
     assert service.daily(daily, evening_final=True) is DeliveryResult.SENT
     assert "NOTIFICATION_SEND_FAILED 1件" in sender.messages[-1][1]
     assert state.value.failed_notifications == 0
+
+
+def test_critical_send_retries_once_and_counts_one_failure(setup):
+    service, sender, state = setup
+    attempts = []
+
+    def fail_once_then_succeed(channel, message):
+        attempts.append(channel)
+        return len(attempts) == 2
+
+    sender.send = fail_once_then_succeed
+    assert service.critical(CriticalReason.FREEZE, mode=Mode.PAPER,
+                            stop=StopStage.FREEZE) is DeliveryResult.SENT
+    assert attempts == [Channel.CRITICAL, Channel.CRITICAL]
+    assert state.value.failed_notifications == 0
+
+
+def test_critical_send_failed_twice_counts_one_notification_failure(setup):
+    service, sender, state = setup
+    sender.ok = False
+    assert service.critical(CriticalReason.FREEZE, mode=Mode.PAPER,
+                            stop=StopStage.FREEZE) is DeliveryResult.FAILED
+    assert state.value.failed_notifications == 1
 
 
 def test_failed_daily_does_not_clear_previous_failures(setup, daily):
@@ -201,11 +224,35 @@ def test_fill_id_prevents_duplicate_send(setup):
     assert len(sender.messages) == 1
 
 
+def test_fill_id_is_required(setup):
+    service, _, _ = setup
+    with pytest.raises(ValueError):
+        service.fill(FillKind.BUY, partial=False, mode=Mode.PAPER,
+                     stop=StopStage.NORMAL, slots_used=1, slots_total=3, fill_id="")
+
+
+def test_fill_id_length_is_bounded(setup):
+    service, _, _ = setup
+    with pytest.raises(ValueError):
+        service.fill(FillKind.BUY, partial=False, mode=Mode.PAPER,
+                     stop=StopStage.NORMAL, slots_used=1, slots_total=3,
+                     fill_id="x" * 129)
+
+
+def test_sent_fill_id_is_not_evicted(setup):
+    service, _, state = setup
+    state.value.sent_fills = tuple(f"fill-{index}" for index in range(10001))
+    evicted_candidate = state.value.sent_fills[0]
+    assert service.fill(FillKind.BUY, partial=False, mode=Mode.PAPER,
+                        stop=StopStage.NORMAL, slots_used=1, slots_total=3,
+                        fill_id=evicted_candidate) is DeliveryResult.SUPPRESSED
+
+
 def test_only_allowlisted_aggregate_data_reaches_messages(setup, daily):
     service, sender, _ = setup
     assert service.daily(daily, evening_final=True) is DeliveryResult.SENT
     assert service.fill(FillKind.BUY, partial=True, mode=Mode.PAPER, stop=StopStage.NORMAL,
-                        slots_used=2, slots_total=3) is DeliveryResult.SENT
+                        slots_used=2, slots_total=3, fill_id="allowlist-fill") is DeliveryResult.SENT
     assert service.critical(CriticalReason.MANUAL_REQUIRED, mode=Mode.PAPER,
                             stop=StopStage.NORMAL) is DeliveryResult.SENT
     for _, message in sender.messages:

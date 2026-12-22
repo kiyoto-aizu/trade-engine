@@ -4,7 +4,7 @@ from src.infrastructure.notification import slack_notify
 
 
 class SwingSlackSender:
-    def send(self, channel, message: str) -> bool:
+    def send(self, channel: str, message: str) -> bool:
         senders = {
             "daily": slack_notify.notify_daily,
             "critical": slack_notify.notify_critical,

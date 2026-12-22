@@ -172,7 +172,7 @@ def format_critical(reason: CriticalReason, mode: Mode, stop: StopStage,
         raise ValueError("invalid critical reason")
     if slot is not None:
         _count(slot)
-        if slot > 3:
+        if slot > F2_PARAMS_V1.max_slots:
             raise ValueError("invalid slot")
     guidance = " kabu STATIONで未約定の買付を確認してください。" if mode is Mode.LIVE and stop in {
         StopStage.EMERGENCY_STOP, StopStage.FREEZE
