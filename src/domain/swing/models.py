@@ -91,6 +91,7 @@ class F2Params:
     lot_size: int
     priority: str = PRIORITY_DEEPEST_DEVIATION_FIRST
     stop_loss_ratio: Decimal | None = None
+    max_slots: int = 3
 
     def __post_init__(self) -> None:
         # 実装している優先順位と決済規則以外を、版の記録だけで変えられないようにする。

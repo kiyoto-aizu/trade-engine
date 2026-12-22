@@ -113,13 +113,13 @@ def _send_slack_notify(message: str, webhook_url: str, channel_label: str) -> bo
         response.raise_for_status()
         return True
     except requests.RequestException as e:
-        response_text = None
-        if hasattr(e, 'response') and getattr(e, 'response') is not None:
-            response_text = getattr(e.response, 'text', None)
-        if response_text:
-            logger.error("❌ Slack送信失敗(%s): %s | レスポンス: %s", channel_label, e, response_text)
+        status_code = getattr(getattr(e, "response", None), "status_code", None)
+        if status_code is not None:
+            logger.error("❌ Slack送信失敗(%s) type=%s status=%s",
+                         channel_label, type(e).__name__, status_code)
         else:
-            logger.error("❌ Slack送信失敗(%s): %s", channel_label, e)
+            logger.error("❌ Slack送信失敗(%s) type=%s",
+                         channel_label, type(e).__name__)
         return False
 
 
