@@ -32,10 +32,11 @@ GB = 1000**3
 START = date(2026, 10, 1)
 
 
-def _plan(*days, attention=(), in_progress=()):
+def _plan(*days, attention=(), in_progress=(), retry_targets=()):
     return BackfillPlan(
         targets=tuple(days), holidays=(), completed=(), in_progress=tuple(in_progress),
         attention=tuple(attention), out_of_contract=(), holiday_with_ledger=(),
+        retry_targets=tuple(in_progress) + tuple(retry_targets),
     )
 
 
@@ -51,10 +52,12 @@ class FakeIngestion:
     def __init__(self, results=None, on_run=None):
         self.results = results or {}
         self.calls = []
+        self.refreshes = []
         self.on_run = on_run
 
-    def run(self, *, dataset, date):
+    def run(self, *, dataset, date, refresh=False, canonical_only=False):
         self.calls.append(date)
+        self.refreshes.append(refresh)
         if self.on_run:
             self.on_run(date)
         spec = self.results.get(date, {})
@@ -187,7 +190,7 @@ def test_budget_exhausted_ends_normally(tmp_path):
         tmp_path, FakePlanner(_plan(*days(3))), FakeIngestion({START.isoformat(): {"elapsed": 5}}),
         budget_seconds=4,
     )
-    result = usecase.run("daily", START, TODAY)
+    result = usecase.run("minute", START, TODAY)
     assert result.outcome is BackfillOutcome.BUDGET_EXHAUSTED
     assert result.remaining_targets == 2
 
@@ -197,10 +200,143 @@ def test_retry_hold_shrinks_budget(tmp_path):
     usecase, _ = _usecase(
         tmp_path, FakePlanner(_plan(*days(3))), ingestion, budget_seconds=15,
     )
-    result = usecase.run("daily", START, TODAY)
+    result = usecase.run("minute", START, TODAY)
     # Held: budget 7.5s, already spent 10s.
     assert result.outcome is BackfillOutcome.BUDGET_EXHAUSTED
     assert len(ingestion.calls) == 1
+
+
+@pytest.mark.parametrize("dataset", ["daily", "master"])
+def test_daily_and_master_ignore_budget_and_retry_interrupted_days(tmp_path, dataset):
+    interrupted, other = days(2)
+    ingestion = FakeIngestion()
+    usecase, state = _usecase(
+        tmp_path, FakePlanner(_plan(other, in_progress=[interrupted])), ingestion,
+        budget_seconds=0.1, clock=lambda: (_ for _ in ()).throw(AssertionError("budget clock used")),
+    )
+    result = usecase.run(dataset, START, TODAY)
+    assert ingestion.calls == [interrupted.isoformat(), other.isoformat()]
+    assert ingestion.refreshes == [True, False]
+    assert result.outcome is BackfillOutcome.COMPLETED
+    assert result.spent_seconds is None and result.as_dict()["spent_seconds"] is None
+    assert state.load()["shared_budget"] is None
+
+
+def test_legacy_unmeasured_budget_is_archived_without_inventing_elapsed_time(tmp_path):
+    ingestion = FakeIngestion()
+    usecase, state = _usecase(tmp_path, FakePlanner(_plan(START)), ingestion)
+    yesterday = TODAY - timedelta(days=1)
+    state.budget(yesterday)
+    state.begin_budget_day(yesterday, "master", START, False)
+    previous = state.load()["shared_budget"].copy()
+
+    result = usecase.run("daily", START, TODAY)
+
+    saved = state.load()
+    assert result.outcome is BackfillOutcome.COMPLETED
+    assert saved["shared_budget"] == {**previous, "in_progress": None}
+    audit = tmp_path / "state" / "unmeasured_budget_audit" / f"{yesterday}_master_{START}.json"
+    assert json.loads(audit.read_text(encoding="utf-8")) == {
+        "budget_date": yesterday.isoformat(), "dataset": "master",
+        "target_date": START.isoformat(), "operation_date": TODAY.isoformat(),
+        "recorded_spent_seconds": previous["spent_seconds"],
+        "limit_seconds": previous["limit_seconds"], "held": False,
+        "interrupted_elapsed_seconds": None,
+    }
+    assert "unmeasured_budget_audit" not in saved
+    usecase.run("daily", START, TODAY)
+    assert len(list(audit.parent.glob("*.json"))) == 1
+
+
+def test_audit_survives_failed_state_write_and_retry(tmp_path, monkeypatch):
+    usecase, state = _usecase(tmp_path, FakePlanner(_plan(START)), FakeIngestion())
+    yesterday = TODAY - timedelta(days=1)
+    state.budget(yesterday)
+    state.begin_budget_day(yesterday, "daily", START, False)
+    save = state.save
+
+    def fail_on_clear(updated):
+        if updated["shared_budget"]["in_progress"] is None:
+            raise BackfillStateError("state write failed", write_failure=True)
+        save(updated)
+
+    monkeypatch.setattr(state, "save", fail_on_clear)
+    with pytest.raises(BackfillStateError):
+        usecase.run("daily", START, TODAY)
+    assert state.load()["shared_budget"]["in_progress"] is not None
+    audit = tmp_path / "state" / "unmeasured_budget_audit" / f"{yesterday}_daily_{START}.json"
+    recorded = audit.read_text(encoding="utf-8")
+    monkeypatch.setattr(state, "save", save)
+    assert usecase.run("daily", START, TODAY).outcome is BackfillOutcome.COMPLETED
+    assert audit.read_text(encoding="utf-8") == recorded
+
+
+def test_audit_write_failure_preserves_interrupted_state(tmp_path, monkeypatch):
+    import src.infrastructure.market_data.jquants_backfill_state as state_module
+
+    ingestion = FakeIngestion()
+    usecase, state = _usecase(tmp_path, FakePlanner(_plan(START)), ingestion)
+    yesterday = TODAY - timedelta(days=1)
+    state.budget(yesterday)
+    state.begin_budget_day(yesterday, "daily", START, False)
+
+    def fail_replace(source, target):
+        raise OSError("test failure")
+
+    monkeypatch.setattr(state_module.os, "replace", fail_replace)
+    with pytest.raises(BackfillStateError):
+        usecase.run("daily", START, TODAY)
+    assert state.load()["shared_budget"]["in_progress"] is not None
+    assert ingestion.calls == []
+
+
+def test_same_day_unknown_daily_time_does_not_release_minute_budget(tmp_path):
+    daily, state = _usecase(tmp_path, FakePlanner(_plan(START)), FakeIngestion())
+    state.budget(TODAY)
+    state.begin_budget_day(TODAY, "daily", START, False)
+    assert daily.run("daily", START, TODAY).outcome is BackfillOutcome.COMPLETED
+    assert state.load()["shared_budget"]["in_progress"] is not None
+    minute, _ = _usecase(tmp_path, FakePlanner(_plan(START)), FakeIngestion())
+    with pytest.raises(BackfillStateError, match="unresolved"):
+        minute.run("minute", START, TODAY)
+
+
+def test_unresolved_minute_budget_remains_blocked_after_day_change(tmp_path):
+    usecase, state = _usecase(tmp_path, FakePlanner(_plan(START)), FakeIngestion())
+    yesterday = TODAY - timedelta(days=1)
+    state.budget(yesterday)
+    state.begin_budget_day(yesterday, "minute", START, False)
+    assert usecase.run("daily", START, TODAY).outcome is BackfillOutcome.COMPLETED
+    with pytest.raises(BackfillStateError, match="unresolved"):
+        usecase.run("minute", START, TODAY)
+    assert not (tmp_path / "state" / "unmeasured_budget_audit").exists()
+
+
+def test_failed_retry_is_reported_as_failure_and_next_run_can_retry(tmp_path):
+    ingestion = FakeIngestion({START.isoformat(): {"status": "FAILED", "category": "STORAGE_OR_FORMAT_ERROR"}})
+    usecase, _ = _usecase(
+        tmp_path, FakePlanner(_plan(START, retry_targets=[START])), ingestion,
+    )
+    result = usecase.run("daily", START, TODAY, max_days=1)
+    assert result.outcome is BackfillOutcome.STOPPED and result.exit_code == 1
+    assert result.failed == [START] and ingestion.refreshes == [True]
+    ingestion.results.clear()
+    retry = usecase.run("daily", START, TODAY)
+    assert retry.outcome is BackfillOutcome.COMPLETED
+    assert ingestion.refreshes == [True, True]
+
+
+def test_active_dataset_is_not_treated_as_stale_or_success(tmp_path):
+    ingestion = FakeIngestion({START.isoformat(): {"status": "FAILED", "category": "DATASET_ALREADY_RUNNING"}})
+    usecase, state = _usecase(
+        tmp_path, FakePlanner(_plan(START + timedelta(days=1), in_progress=[START])), ingestion,
+    )
+    result = usecase.run("daily", START, TODAY)
+    assert result.outcome is BackfillOutcome.STOPPED
+    assert result.reason is StopReason.DATASET_ALREADY_RUNNING
+    assert result.failed == [START]
+    assert ingestion.calls == [START.isoformat()]
+    assert state.failed_streak("daily") == 0
 
 
 def test_approved_budget_preserves_spent_time_and_normal_limit(tmp_path):
@@ -332,6 +468,26 @@ def test_429_stops_today_only(tmp_path):
         volume_probe=lambda p: (500 * GB, 1),
     )
     assert tomorrow.run("minute", START, TODAY).outcome is BackfillOutcome.COMPLETED
+
+
+@pytest.mark.parametrize(("spec", "reason"), [
+    ({"status": "FAILED", "category": "RATE_LIMIT_ABORTED"}, "RATE_LIMITED"),
+    ({"status": "FAILED", "category": "QUALITY_ERROR"}, "QUALITY_ERROR"),
+    ({"status": "ATTENTION", "warnings": ["UNSUPPORTED_FIELDS_RETAINED_IN_RAW"]}, "UNKNOWN_FIELDS"),
+])
+def test_daily_safety_failure_requires_review_before_retry(tmp_path, spec, reason):
+    ingestion = FakeIngestion({START.isoformat(): spec})
+    usecase, state = _usecase(tmp_path, FakePlanner(_plan(START)), ingestion)
+    usecase.run("daily", START, TODAY)
+    assert state.review_entries("daily")[0]["reason_code"] == reason
+    next_day = TODAY + timedelta(days=1)
+    tomorrow, _ = _usecase(
+        tmp_path, FakePlanner(_plan(START, retry_targets=[START])), FakeIngestion(),
+        today=lambda: next_day,
+    )
+    result = tomorrow.run("daily", START, TODAY)
+    assert result.outcome is BackfillOutcome.COMPLETED_WITH_REVIEW
+    assert result.review_excluded == [START]
 
 
 def test_three_consecutive_failed_stops_today_across_runs(tmp_path):
@@ -723,7 +879,20 @@ def test_entrypoint_rejects_non_positive_limits(flag, value):
     from src.entrypoints import run_jquants_backfill as entry
 
     with pytest.raises(SystemExit):
-        entry.main(["--dataset", "daily", flag, value])
+        entry.main(["--dataset", "minute", flag, value])
+
+
+@pytest.mark.parametrize("dataset", ["daily", "master"])
+@pytest.mark.parametrize("options", [
+    ["--budget-seconds", "120"],
+    ["--approved-budget-date", "2026-10-29", "--approved-total-budget-seconds", "21600", "--execute"],
+])
+def test_entrypoint_rejects_time_budget_for_daily_and_master(dataset, options, capsys):
+    from src.entrypoints import run_jquants_backfill as entry
+
+    with pytest.raises(SystemExit):
+        entry.main(["--dataset", dataset, *options])
+    assert "time budget options apply only to minute" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("options", [

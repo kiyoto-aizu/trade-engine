@@ -258,7 +258,7 @@ def test_backfill_inner_ingestion_does_not_acquire_second_global_lock(state, tmp
             with state.global_lock():
                 pass
         calls.append(kwargs)
-        return JQuantsIngestionSummary(**kwargs, status="COMPLETE")
+        return JQuantsIngestionSummary(dataset=kwargs["dataset"], date=kwargs["date"], status="COMPLETE")
 
     job = JQuantsBackfillUseCase(
         planner, Mock(run=ingest), state, raw_directory=tmp_path / "raw",

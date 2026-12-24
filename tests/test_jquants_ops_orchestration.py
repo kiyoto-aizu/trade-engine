@@ -122,7 +122,7 @@ def test_auto_daily_and_recovery_preserve_minute(tmp_path, scheduled):
             }
 
     class Ingestion:
-        def run(self, *, dataset, date):
+        def run(self, *, dataset, date, refresh=False):
             calls.append((dataset, date))
             summary = JQuantsIngestionSummary(dataset, date, status="COMPLETE")
             summary.execution_metrics = {"rate_limit_429_count": 0, "retry_count": 0}
@@ -986,9 +986,9 @@ def budget_usecase(tmp_path, *, elapsed=1, limit=7200, retry=0, crash=False, now
     return usecase, state, calls
 
 
-def test_budget_monotonic_not_summary_shared_across_restart_and_dataset(tmp_path):
+def test_minute_budget_monotonic_not_summary_shared_across_restart(tmp_path):
     first, state, calls = budget_usecase(tmp_path, elapsed=10, limit=15)
-    assert first.run("daily", DAY - timedelta(days=2), DAY).outcome is BackfillOutcome.COMPLETED
+    assert first.run("minute", DAY - timedelta(days=2), DAY).outcome is BackfillOutcome.COMPLETED
     assert len(calls) == 2 and state.load()["shared_budget"]["spent_seconds"] == 20
     next_run, _, calls = budget_usecase(tmp_path, elapsed=0, limit=7200)
     result = next_run.run("minute", DAY - timedelta(days=2), DAY)
@@ -998,7 +998,7 @@ def test_budget_monotonic_not_summary_shared_across_restart_and_dataset(tmp_path
 
 def test_7200_soft_boundary_overshoot_finishes_started_day(tmp_path):
     usecase, state, calls = budget_usecase(tmp_path, elapsed=7300)
-    result = usecase.run("daily", DAY - timedelta(days=2), DAY)
+    result = usecase.run("minute", DAY - timedelta(days=2), DAY)
     assert result.outcome is BackfillOutcome.BUDGET_EXHAUSTED and len(calls) == 1
     assert state.load()["shared_budget"]["spent_seconds"] == 7300
     assert state.load()["shared_budget"]["in_progress"] is None
@@ -1006,7 +1006,7 @@ def test_7200_soft_boundary_overshoot_finishes_started_day(tmp_path):
 
 def test_budget_hold_persists_across_invocations(tmp_path):
     first, state, calls = budget_usecase(tmp_path, elapsed=10, limit=15, retry=3)
-    first.run("daily", DAY - timedelta(days=2), DAY)
+    first.run("minute", DAY - timedelta(days=2), DAY)
     assert len(calls) == 1 and state.load()["shared_budget"]["held"]
     second, _, calls = budget_usecase(tmp_path, limit=15)
     assert second.run("minute", DAY - timedelta(days=2), DAY).outcome is BackfillOutcome.BUDGET_EXHAUSTED
@@ -1015,7 +1015,7 @@ def test_budget_hold_persists_across_invocations(tmp_path):
 
 def test_new_known_jst_day_can_start_fresh_budget(tmp_path):
     first, state, _ = budget_usecase(tmp_path, elapsed=10, limit=15)
-    first.run("daily", DAY - timedelta(days=2), DAY)
+    first.run("minute", DAY - timedelta(days=2), DAY)
     second, _, calls = budget_usecase(tmp_path, now=lambda: DAY + timedelta(days=1), elapsed=2)
     assert second.run("minute", DAY - timedelta(days=2), DAY).outcome is BackfillOutcome.COMPLETED
     assert len(calls) == 2
@@ -1033,7 +1033,7 @@ def test_exit_severity_preserves_existing_daily_order():
 def test_crash_keeps_unknown_budget_and_blocks_even_next_day(tmp_path, new_day):
     broken, state, _ = budget_usecase(tmp_path, crash=True)
     with pytest.raises(RuntimeError):
-        broken.run("daily", DAY - timedelta(days=2), DAY)
+        broken.run("minute", DAY - timedelta(days=2), DAY)
     assert state.load()["shared_budget"]["in_progress"] is not None
     next_run, _, calls = budget_usecase(
         tmp_path, now=lambda: DAY + timedelta(days=int(new_day)),
@@ -1047,7 +1047,7 @@ def test_crash_keeps_unknown_budget_and_blocks_even_next_day(tmp_path, new_day):
 def test_budget_jst_rollover_stops_without_reattributing_consumption(tmp_path):
     days = iter([DAY, DAY, DAY + timedelta(days=1)])
     usecase, state, calls = budget_usecase(tmp_path, elapsed=10, now=lambda: next(days, DAY + timedelta(days=1)))
-    result = usecase.run("daily", DAY - timedelta(days=2), DAY)
+    result = usecase.run("minute", DAY - timedelta(days=2), DAY)
     assert result.outcome is BackfillOutcome.JST_DAY_CHANGED and len(calls) == 1
     assert state.load()["shared_budget"]["date"] == DAY.isoformat()
     assert state.load()["shared_budget"]["spent_seconds"] == 10

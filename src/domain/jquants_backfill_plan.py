@@ -18,6 +18,12 @@ ATTENTION_STATES = frozenset({"EMPTY_UNKNOWN", "EMPTY_HELD"})
 COMPLETED_STATES = frozenset({"COMPLETE"})
 
 
+class BackfillDatasetBusyError(Exception):
+    def __init__(self, target_date: date) -> None:
+        super().__init__("dataset is already running")
+        self.target_date = target_date
+
+
 @dataclass(frozen=True)
 class BackfillPlan:
     targets: tuple[date, ...]
@@ -27,6 +33,8 @@ class BackfillPlan:
     attention: tuple[date, ...]
     out_of_contract: tuple[date, ...]
     holiday_with_ledger: tuple[date, ...]  # 休場なのに台帳に記録がある日（変更せず警告のみ）
+    retry_targets: tuple[date, ...] = ()
+    canonical_only_targets: tuple[date, ...] = ()
 
     def as_dict(self) -> dict[str, list[str]]:
         return {
@@ -52,7 +60,8 @@ def plan_backfill(
     business = business_days_from_calendar(categories, start, end)
     buckets: dict[str, list[date]] = {
         "targets": [], "holidays": [], "completed": [], "in_progress": [],
-        "attention": [], "out_of_contract": [], "holiday_with_ledger": [],
+        "attention": [], "out_of_contract": [], "holiday_with_ledger": [], "retry_targets": [],
+        "canonical_only_targets": [],
     }
     for offset in range((end - start).days + 1):
         day = start + timedelta(days=offset)
@@ -71,8 +80,13 @@ def plan_backfill(
             buckets["completed"].append(day)
         elif state in IN_PROGRESS_STATES:
             buckets["in_progress"].append(day)
+            buckets["retry_targets"].append(day)
         elif state in ATTENTION_STATES:
             buckets["attention"].append(day)
         else:
             buckets["targets"].append(day)
+            if state in {"PENDING", "PARTIAL", "FAILED"}:
+                buckets["retry_targets"].append(day)
+            elif state == "CANONICAL_INCOMPLETE":
+                buckets["canonical_only_targets"].append(day)
     return BackfillPlan(**{k: tuple(v) for k, v in buckets.items()})

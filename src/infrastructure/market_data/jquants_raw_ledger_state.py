@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from datetime import date
 
+from src.domain.jquants_backfill_plan import BackfillDatasetBusyError
 from src.domain.jquants_datasets import ENDPOINTS
 from src.infrastructure.market_data.jquants_canonical_store import (
-    JQuantsCanonicalError, JQuantsCanonicalStore,
+    JQuantsCanonicalError, JQuantsCanonicalStore, JQuantsStaleSchemaError,
 )
-from src.infrastructure.market_data.jquants_raw_store import JQuantsRawStore
+from src.infrastructure.market_data.jquants_raw_store import (
+    JQuantsDatasetAlreadyRunningError, JQuantsRawStore,
+)
 
 
 class RawStoreLedgerState:
@@ -17,35 +20,50 @@ class RawStoreLedgerState:
         self._canonical_store = canonical_store
 
     def state(self, dataset: str, target_date: date) -> str | None:
-        if dataset == "master":
-            with self._raw_store.publication_read_lock(
-                kind=dataset, endpoint=ENDPOINTS[dataset],
-                conditions={"date": target_date.isoformat()},
-            ):
-                return self._state(dataset, target_date)
-        return self._state(dataset, target_date)
+        state = self._raw_store.get_state_for(
+            kind=dataset, endpoint=ENDPOINTS[dataset],
+            conditions={"date": target_date.isoformat()},
+        )
+        if dataset == "master" or (
+            dataset == "daily" and state is not None and state.value == "COMPLETE"
+        ):
+            try:
+                with self._raw_store.publication_read_lock(
+                    kind=dataset, endpoint=ENDPOINTS[dataset],
+                    conditions={"date": target_date.isoformat()},
+                ):
+                    return self._state(dataset, target_date)
+            except JQuantsDatasetAlreadyRunningError:
+                raise BackfillDatasetBusyError(target_date) from None
+        return None if state is None else state.value
 
     def _state(self, dataset: str, target_date: date) -> str | None:
         state = self._raw_store.get_state_for(
             kind=dataset, endpoint=ENDPOINTS[dataset],
             conditions={"date": target_date.isoformat()},
         )
-        if dataset == "master" and state is not None and state.value == "COMPLETE":
+        if dataset in ("daily", "master") and state is not None and state.value == "COMPLETE":
             raw = self._raw_store.resolve_published(
                 kind=dataset, endpoint=ENDPOINTS[dataset],
                 conditions={"date": target_date.isoformat()},
             )
-            canonical = self._canonical_store.current_manifest(dataset, target_date.isoformat())
+            try:
+                canonical = self._canonical_store.current_manifest(dataset, target_date.isoformat())
+            except JQuantsStaleSchemaError:
+                return "CANONICAL_INCOMPLETE"
             try:
                 attempt = self._canonical_store.read_attempt(dataset, target_date.isoformat())
             except (OSError, ValueError):
-                raise JQuantsCanonicalError("Master attempt could not be verified") from None
+                raise JQuantsCanonicalError("Canonical attempt could not be verified") from None
+            if raw is None:
+                return "FAILED"
             if (
-                raw is None or canonical is None
+                canonical is None
                 or canonical["raw_generation_id"] != raw.manifest["generation_id"]
+                or canonical["transformer_version"] != self._canonical_store.transformer_version
                 or not isinstance(attempt, dict)
                 or attempt.get("state") != "VALIDATED"
                 or attempt.get("generation_id") != canonical["generation_id"]
             ):
-                return "FAILED"
+                return "CANONICAL_INCOMPLETE"
         return None if state is None else state.value

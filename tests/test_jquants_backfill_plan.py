@@ -36,6 +36,8 @@ def test_states_are_classified():
     for state in ("FAILED", "PARTIAL", "PENDING", None):
         again = plan_backfill("daily", START, END, TODAY, CATS, {d(5): state}.get)
         assert d(5) in again.targets
+        assert (d(5) in again.retry_targets) == (state is not None)
+    assert plan.retry_targets == (d(6),)
 
 
 def test_holiday_with_ledger_record_warns_without_change():
