@@ -18,7 +18,10 @@ from src.domain.jquants_backfill_policy import StopReason
 
 LOCK_FILE = "backfill.lock"
 STATE_FILE = "backfill_state.json"
-REVIEW_KINDS = ("PERMISSION_403", "OUT_OF_CONTRACT_400", "UNEXPECTED_400_IN_RANGE", "UNKNOWN_STATUS")
+REVIEW_KINDS = (
+    "PERMISSION_403", "OUT_OF_CONTRACT_400", "UNEXPECTED_400_IN_RANGE", "UNKNOWN_STATUS",
+    "RATE_LIMITED", "QUALITY_ERROR", "UNKNOWN_FIELDS",
+)
 REVIEW_DATASETS = ("daily", "minute", "master")
 _STOP_REASONS = frozenset(reason.value for reason in StopReason)
 DAILY_REASONS = frozenset({
@@ -312,6 +315,49 @@ class JQuantsBackfillStateStore:
         state["shared_budget"] = budget
         self.save(state)
         return budget
+
+    def archive_expired_unmeasured_budget(self, day: date) -> None:
+        """Archive a prior-day daily/master interruption while holding the global lock."""
+        state = self.load()
+        budget = state["shared_budget"]
+        if budget is None or budget["in_progress"] is None:
+            return
+        active = budget["in_progress"]
+        if active["dataset"] not in ("daily", "master") or budget["date"] >= day.isoformat():
+            return
+        event = {
+            "budget_date": budget["date"], "dataset": active["dataset"],
+            "target_date": active["target_date"], "operation_date": day.isoformat(),
+            "recorded_spent_seconds": budget["spent_seconds"],
+            "limit_seconds": budget["limit_seconds"], "held": budget["held"],
+            "interrupted_elapsed_seconds": None,
+        }
+        self._write_unmeasured_budget_audit(event)
+        budget["in_progress"] = None
+        self.save(state)
+
+    def _write_unmeasured_budget_audit(self, event: dict[str, Any]) -> None:
+        directory = self._directory / "unmeasured_budget_audit"
+        name = f'{event["budget_date"]}_{event["dataset"]}_{event["target_date"]}.json'
+        path = directory / name
+        temporary = path.with_suffix(".tmp")
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            if path.exists():
+                previous = json.loads(path.read_text(encoding="utf-8"))
+                if not isinstance(previous, dict) or set(previous) != set(event):
+                    raise ValueError
+                operation_date = previous.pop("operation_date")
+                _validate_date(operation_date)
+                if not event["budget_date"] < operation_date <= event["operation_date"]:
+                    raise ValueError
+                if previous != {key: value for key, value in event.items() if key != "operation_date"}:
+                    raise ValueError
+                return
+            temporary.write_text(json.dumps(event, sort_keys=True), encoding="utf-8")
+            os.replace(temporary, path)
+        except (OSError, ValueError, TypeError):
+            raise BackfillStateError("unmeasured budget audit is not writable or inconsistent", write_failure=True) from None
 
     def begin_budget_day(self, day: date, dataset: str, target: date, held: bool) -> None:
         state = self.load()

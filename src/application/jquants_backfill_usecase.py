@@ -12,7 +12,9 @@ from time import monotonic
 from typing import Any, Protocol
 
 from src.application.jquants_single_day_ingestion import JQuantsIngestionSummary
-from src.domain.jquants_backfill_plan import BackfillPlan
+from src.domain.jquants_backfill_plan import (
+    BackfillDatasetBusyError, BackfillInputVerificationError, BackfillPlan,
+)
 from src.domain.jquants_backfill_policy import (
     DAILY_BUDGET_SECONDS,
     DayObservation,
@@ -81,7 +83,9 @@ class _Planner(Protocol):
 
 
 class _Ingestion(Protocol):
-    def run(self, *, dataset: str, date: str) -> JQuantsIngestionSummary: ...
+    def run(
+        self, *, dataset: str, date: str, refresh: bool = False, canonical_only: bool = False,
+    ) -> JQuantsIngestionSummary: ...
 
 
 @dataclass
@@ -92,11 +96,12 @@ class BackfillResult:
     stop_flag: dict[str, str] | None = None
     stop_flag_status: BackfillStopFlagStatus = BackfillStopFlagStatus.KNOWN
     processed: list[date] = field(default_factory=list)
+    failed: list[date] = field(default_factory=list)
     skipped_out_of_range: list[date] = field(default_factory=list)
     attention: list[date] = field(default_factory=list)
     review_excluded: list[date] = field(default_factory=list)
     remaining_targets: int = 0
-    spent_seconds: float = 0.0
+    spent_seconds: float | None = None
 
     @property
     def exit_code(self) -> int:
@@ -110,11 +115,12 @@ class BackfillResult:
             "stop_flag": self.stop_flag,
             "stop_flag_status": self.stop_flag_status.value,
             "processed": [d.isoformat() for d in self.processed],
+            "failed": [d.isoformat() for d in self.failed],
             "skipped_out_of_range": [d.isoformat() for d in self.skipped_out_of_range],
             "attention": [d.isoformat() for d in self.attention],
             "review_excluded": [d.isoformat() for d in self.review_excluded],
             "remaining_targets": self.remaining_targets,
-            "spent_seconds": round(self.spent_seconds, 1),
+            "spent_seconds": None if self.spent_seconds is None else round(self.spent_seconds, 1),
         }
 
 
@@ -194,14 +200,26 @@ class JQuantsBackfillUseCase:
     def _run_locked(
         self, dataset: str, start: date, end: date, today: date, result: BackfillResult
     ) -> BackfillResult:
-        budget = self._state.budget(today, self._budget_seconds)
-        result.spent_seconds = budget["spent_seconds"]
-        plan = self._planner.plan(dataset, start, end, today)
+        self._state.archive_expired_unmeasured_budget(today)
+        limited = dataset == "minute"
+        budget = self._state.budget(today, self._budget_seconds) if limited else None
+        result.spent_seconds = budget["spent_seconds"] if budget is not None else None
+        try:
+            plan = self._planner.plan(dataset, start, end, today)
+        except BackfillDatasetBusyError as exc:
+            result.failed.append(exc.target_date)
+            self._stop(result, dataset, today, StopScope.END_JOB, StopReason.DATASET_ALREADY_RUNNING)
+            return result
+        except BackfillInputVerificationError as exc:
+            result.failed.append(exc.target_date)
+            self._stop(result, dataset, today, StopScope.END_JOB, StopReason.INPUT_VERIFICATION_FAILED)
+            return result
         reviewed = self._state.review_dates(dataset)
         result.review_excluded = sorted(d for d in reviewed if start <= d <= end)
-        targets = sorted(d for d in plan.targets if d not in reviewed)
+        requested = plan.targets if limited else (*plan.targets, *plan.in_progress)
+        targets = sorted({d for d in requested if d not in reviewed})
         result.attention = list(plan.attention)
-        held = budget["held"]
+        held = budget["held"] if budget is not None else False
         sizes = dict(DEFAULT_RUN_BYTES[dataset])
         for index, day in enumerate(targets):
             result.remaining_targets = len(targets) - index
@@ -215,19 +233,25 @@ class JQuantsBackfillUseCase:
                 # The range rolled over after planning; skip without sending a request.
                 result.skipped_out_of_range.append(day)
                 continue
-            if result.spent_seconds >= effective_budget_seconds(self._budget_limit(budget), held) or (
-                self._max_days is not None and len(result.processed) >= self._max_days
-            ):
-                result.outcome = BackfillOutcome.BUDGET_EXHAUSTED
-                if result.processed:
+            budget_exhausted = (
+                budget is not None and result.spent_seconds is not None
+                and result.spent_seconds >= effective_budget_seconds(self._budget_limit(budget), held)
+            )
+            if budget_exhausted or (self._max_days is not None and len(result.processed) >= self._max_days):
+                result.outcome = BackfillOutcome.STOPPED if result.failed else BackfillOutcome.BUDGET_EXHAUSTED
+                if result.processed and not result.failed:
                     self._state.reset_today_stops(dataset)
                 return result
-            started = self._clock()
-            self._state.begin_budget_day(today, dataset, day, held)
-            held, stopped = self._process_day(result, dataset, day, now, sizes, held)
-            result.spent_seconds = self._state.finish_budget_day(
-                self._clock() - started, held,
+            started = self._clock() if limited else None
+            if limited:
+                self._state.begin_budget_day(today, dataset, day, held)
+            held, stopped = self._process_day(
+                result, dataset, day, now, sizes, held,
+                refresh=not limited and day in plan.retry_targets,
+                canonical_only=not limited and day in plan.canonical_only_targets,
             )
+            if started is not None:
+                result.spent_seconds = self._state.finish_budget_day(self._clock() - started, held)
             result.remaining_targets = len(targets) - index - 1
             if stopped:
                 return result
@@ -235,9 +259,11 @@ class JQuantsBackfillUseCase:
                 result.outcome = BackfillOutcome.JST_DAY_CHANGED
                 return result
         result.remaining_targets = 0
-        if result.processed:
+        if result.processed and not result.failed:
             self._state.reset_today_stops(dataset)
-        if result.attention or plan.in_progress or result.review_excluded:
+        if result.failed:
+            result.outcome = BackfillOutcome.STOPPED
+        elif result.attention or (limited and plan.in_progress) or result.review_excluded:
             result.outcome = BackfillOutcome.COMPLETED_WITH_REVIEW
         return result
 
@@ -251,7 +277,9 @@ class JQuantsBackfillUseCase:
             return self._approved_total_budget_seconds
         return budget["limit_seconds"]
 
-    def _process_day(self, result, dataset, day, now, sizes, held) -> tuple[bool, bool]:
+    def _process_day(
+        self, result, dataset, day, now, sizes, held, *, refresh=False, canonical_only=False,
+    ) -> tuple[bool, bool]:
         disk = self._check_disk(sizes)
         if disk is None:
             self._stop(result, dataset, now, StopScope.END_JOB, StopReason.DISK_FLOOR)
@@ -265,14 +293,28 @@ class JQuantsBackfillUseCase:
             return held, True
         held = held or verdict is DiskVerdict.HOLD
         # A newly observed Hold reduces the *shared* allowance before starting this date.
-        active_budget = self._state.load()["shared_budget"]
-        if active_budget["spent_seconds"] >= effective_budget_seconds(
-            self._budget_limit(active_budget), held,
-        ):
-            result.outcome = BackfillOutcome.BUDGET_EXHAUSTED
+        if dataset == "minute":
+            active_budget = self._state.load()["shared_budget"]
+            if active_budget is None:
+                raise BackfillStateError("backfill budget is missing")
+            if active_budget["spent_seconds"] >= effective_budget_seconds(
+                self._budget_limit(active_budget), held,
+            ):
+                result.outcome = BackfillOutcome.BUDGET_EXHAUSTED
+                return held, True
+        if canonical_only:
+            summary = self._ingestion.run(dataset=dataset, date=day.isoformat(), canonical_only=True)
+        elif refresh:
+            summary = self._ingestion.run(dataset=dataset, date=day.isoformat(), refresh=True)
+        else:
+            summary = self._ingestion.run(dataset=dataset, date=day.isoformat())
+        if dataset != "minute" and summary.error_category == "DATASET_ALREADY_RUNNING":
+            result.failed.append(day)
+            self._stop(result, dataset, now, StopScope.END_JOB, StopReason.DATASET_ALREADY_RUNNING)
             return held, True
-        summary = self._ingestion.run(dataset=dataset, date=day.isoformat())
         result.processed.append(day)
+        if dataset != "minute" and summary.status == "FAILED":
+            result.failed.append(day)
         elapsed = float(summary.durations_seconds.get("total", 0.0))
         if summary.raw_size_bytes > 0:
             sizes["raw"] = summary.raw_size_bytes
@@ -292,7 +334,8 @@ class JQuantsBackfillUseCase:
             result.attention.append(day)
         if decision.scope is not StopScope.NONE:
             assert decision.reason is not None
-            self._record_review(dataset, day, decision.reason)
+            if decision.reason is not StopReason.RATE_LIMITED or summary.status != "COMPLETE":
+                self._record_review(dataset, day, decision.reason)
             self._stop(result, dataset, now, decision.scope, decision.reason)
             return held, True
         if getattr(summary, "metrics_persistence_failed", False):
@@ -304,6 +347,10 @@ class JQuantsBackfillUseCase:
         try:
             if reason is StopReason.PERMISSION_ERROR:
                 self._state.mark_review("PERMISSION_403", dataset, day)
+            elif dataset != "minute" and reason in (
+                StopReason.RATE_LIMITED, StopReason.QUALITY_ERROR, StopReason.UNKNOWN_FIELDS,
+            ):
+                self._state.mark_review(reason.value, dataset, day)
             elif reason in (
                 StopReason.OUT_OF_CONTRACT_400, StopReason.UNEXPECTED_400_IN_RANGE,
                 StopReason.UNKNOWN_STATUS,

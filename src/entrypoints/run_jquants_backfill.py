@@ -15,6 +15,7 @@ from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
 from src.application.jquants_backfill_usecase import JQuantsBackfillUseCase, jst_today
 from src.application.jquants_single_day_ingestion import JQuantsSingleDayIngestion
 from src.config import config
+from src.domain.jquants_backfill_plan import BackfillDatasetBusyError, BackfillInputVerificationError
 from src.domain.jquants_business_calendar import BusinessCalendarError
 from src.domain.jquants_backfill_policy import DAILY_BUDGET_SECONDS
 from src.domain.jquants_consumer_contract import ConsumerContractError
@@ -60,6 +61,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.max_days is not None and args.max_days <= 0:
         parser.error("--max-days must be positive")
+    if args.dataset in ("daily", "master") and (
+        args.budget_seconds is not None or args.approved_budget_date is not None
+        or args.approved_total_budget_seconds is not None
+    ):
+        parser.error("time budget options apply only to minute backfills")
     if args.budget_seconds is not None and not 0 < args.budget_seconds <= DAILY_BUDGET_SECONDS:
         parser.error("--budget-seconds must be positive and at most the daily budget")
     if (args.approved_budget_date is None) != (args.approved_total_budget_seconds is None):
@@ -126,7 +132,13 @@ def main(argv: list[str] | None = None) -> int:
             "stop_flag": None, "stop_flag_status": "UNKNOWN_LOCK_HELD",
         }, sort_keys=True))
         return 2
-    except (BackfillStateError, BusinessCalendarError, ConsumerContractError,
+    except BackfillInputVerificationError as exc:
+        print(json.dumps({
+            "status": "FAILED", "error_category": "INPUT_VERIFICATION_FAILED",
+            "dataset": args.dataset, "target_date": exc.target_date.isoformat(),
+        }))
+        return 1
+    except (BackfillDatasetBusyError, BackfillStateError, BusinessCalendarError, ConsumerContractError,
             JQuantsRawStoreError, JQuantsCanonicalError, OSError, ValueError, sqlite3.Error) as exc:
         print(json.dumps({"status": "FAILED", "error_category": type(exc).__name__}))
         return 1

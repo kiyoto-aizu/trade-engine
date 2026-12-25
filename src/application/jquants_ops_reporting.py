@@ -157,7 +157,7 @@ class JQuantsReportedIngestion:
         self.reporter = reporter
         self.context_provider = context_provider
 
-    def run(self, *, dataset, date):
+    def run(self, *, dataset, date, refresh=False, canonical_only=False):
         context = self.context_provider()
 
         def aborted(message):
@@ -179,4 +179,9 @@ class JQuantsReportedIngestion:
             return failures_after == failures_before
 
         self.ingestion.notifier = aborted
-        return self.ingestion.run(dataset=dataset, date=date)
+        options = {}
+        if refresh:
+            options["refresh"] = True
+        if canonical_only:
+            options["canonical_only"] = True
+        return self.ingestion.run(dataset=dataset, date=date, **options)
