@@ -12,7 +12,9 @@ from time import monotonic
 from typing import Any, Protocol
 
 from src.application.jquants_single_day_ingestion import JQuantsIngestionSummary
-from src.domain.jquants_backfill_plan import BackfillDatasetBusyError, BackfillPlan
+from src.domain.jquants_backfill_plan import (
+    BackfillDatasetBusyError, BackfillInputVerificationError, BackfillPlan,
+)
 from src.domain.jquants_backfill_policy import (
     DAILY_BUDGET_SECONDS,
     DayObservation,
@@ -208,6 +210,10 @@ class JQuantsBackfillUseCase:
             result.failed.append(exc.target_date)
             self._stop(result, dataset, today, StopScope.END_JOB, StopReason.DATASET_ALREADY_RUNNING)
             return result
+        except BackfillInputVerificationError as exc:
+            result.failed.append(exc.target_date)
+            self._stop(result, dataset, today, StopScope.END_JOB, StopReason.INPUT_VERIFICATION_FAILED)
+            return result
         reviewed = self._state.review_dates(dataset)
         result.review_excluded = sorted(d for d in reviewed if start <= d <= end)
         requested = plan.targets if limited else (*plan.targets, *plan.in_progress)
@@ -302,6 +308,10 @@ class JQuantsBackfillUseCase:
             summary = self._ingestion.run(dataset=dataset, date=day.isoformat(), refresh=True)
         else:
             summary = self._ingestion.run(dataset=dataset, date=day.isoformat())
+        if dataset != "minute" and summary.error_category == "DATASET_ALREADY_RUNNING":
+            result.failed.append(day)
+            self._stop(result, dataset, now, StopScope.END_JOB, StopReason.DATASET_ALREADY_RUNNING)
+            return held, True
         result.processed.append(day)
         if dataset != "minute" and summary.status == "FAILED":
             result.failed.append(day)
@@ -310,9 +320,6 @@ class JQuantsBackfillUseCase:
             sizes["raw"] = summary.raw_size_bytes
         if summary.canonical_size_bytes > 0:
             sizes["canonical"] = summary.canonical_size_bytes
-        if dataset != "minute" and summary.error_category == "DATASET_ALREADY_RUNNING":
-            self._stop(result, dataset, now, StopScope.END_JOB, StopReason.DATASET_ALREADY_RUNNING)
-            return held, True
         streak = next_failed_streak(self._state.failed_streak(dataset), summary.status)
         self._state.set_failed_streak(dataset, streak)
         metrics = summary.execution_metrics
@@ -327,7 +334,8 @@ class JQuantsBackfillUseCase:
             result.attention.append(day)
         if decision.scope is not StopScope.NONE:
             assert decision.reason is not None
-            self._record_review(dataset, day, decision.reason)
+            if decision.reason is not StopReason.RATE_LIMITED or summary.status != "COMPLETE":
+                self._record_review(dataset, day, decision.reason)
             self._stop(result, dataset, now, decision.scope, decision.reason)
             return held, True
         if getattr(summary, "metrics_persistence_failed", False):

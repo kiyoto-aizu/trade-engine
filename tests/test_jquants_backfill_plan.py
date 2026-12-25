@@ -92,6 +92,26 @@ def test_planner_uses_ports_and_output_has_dates_only():
     assert json.loads(text) == plan.as_dict()
 
 
+def test_list_cli_reports_input_verification_target(monkeypatch, capsys):
+    from src.domain.jquants_backfill_plan import BackfillInputVerificationError
+    from src.entrypoints import list_jquants_backfill as entry
+
+    class Planner:
+        def plan(self, *args):
+            raise BackfillInputVerificationError(d(5))
+
+    monkeypatch.setattr(entry, "JQuantsCalendarStore", lambda *args: None)
+    monkeypatch.setattr(entry, "JQuantsRawStore", lambda *args: None)
+    monkeypatch.setattr(entry, "JQuantsCanonicalStore", lambda *args: None)
+    monkeypatch.setattr(entry, "RawStoreLedgerState", lambda *args: None)
+    monkeypatch.setattr(entry, "JQuantsBackfillPlanner", lambda *args: Planner())
+    assert entry.main(["--dataset", "daily", "--from", START.isoformat(), "--to", END.isoformat()]) == 1
+    assert json.loads(capsys.readouterr().out) == {
+        "status": "FAILED", "error_category": "INPUT_VERIFICATION_FAILED",
+        "dataset": "daily", "target_date": d(5).isoformat(),
+    }
+
+
 def test_every_day_lands_in_exactly_one_bucket():
     states = {d(5): "COMPLETE", d(6): "EMPTY_HELD"}
     plan = plan_backfill("daily", START, END, TODAY, CATS, states.get)

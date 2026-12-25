@@ -335,6 +335,7 @@ def test_active_dataset_is_not_treated_as_stale_or_success(tmp_path):
     assert result.outcome is BackfillOutcome.STOPPED
     assert result.reason is StopReason.DATASET_ALREADY_RUNNING
     assert result.failed == [START]
+    assert result.processed == []
     assert ingestion.calls == [START.isoformat()]
     assert state.failed_streak("daily") == 0
 
@@ -472,6 +473,7 @@ def test_429_stops_today_only(tmp_path):
 
 @pytest.mark.parametrize(("spec", "reason"), [
     ({"status": "FAILED", "category": "RATE_LIMIT_ABORTED"}, "RATE_LIMITED"),
+    ({"status": "ATTENTION", "r429": 1}, "RATE_LIMITED"),
     ({"status": "FAILED", "category": "QUALITY_ERROR"}, "QUALITY_ERROR"),
     ({"status": "ATTENTION", "warnings": ["UNSUPPORTED_FIELDS_RETAINED_IN_RAW"]}, "UNKNOWN_FIELDS"),
 ])
@@ -488,6 +490,19 @@ def test_daily_safety_failure_requires_review_before_retry(tmp_path, spec, reaso
     result = tomorrow.run("daily", START, TODAY)
     assert result.outcome is BackfillOutcome.COMPLETED_WITH_REVIEW
     assert result.review_excluded == [START]
+
+
+@pytest.mark.parametrize("dataset", ["daily", "master"])
+def test_success_after_429_still_stops_today_without_review_exclusion(tmp_path, dataset):
+    ingestion = FakeIngestion({START.isoformat(): {"status": "COMPLETE", "r429": 1}})
+    usecase, state = _usecase(tmp_path, FakePlanner(_plan(*days(2))), ingestion)
+    result = usecase.run(dataset, START, TODAY)
+    assert result.outcome is BackfillOutcome.STOPPED
+    assert result.reason is StopReason.RATE_LIMITED
+    assert result.processed == [START] and result.failed == []
+    assert state.is_stopped_today(dataset, TODAY)
+    assert state.review_dates(dataset) == set()
+    assert usecase.run(dataset, START, TODAY).outcome is BackfillOutcome.STOPPED_TODAY
 
 
 def test_three_consecutive_failed_stops_today_across_runs(tmp_path):

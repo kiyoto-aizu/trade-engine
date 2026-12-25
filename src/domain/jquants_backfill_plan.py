@@ -24,6 +24,12 @@ class BackfillDatasetBusyError(Exception):
         self.target_date = target_date
 
 
+class BackfillInputVerificationError(Exception):
+    def __init__(self, target_date: date) -> None:
+        super().__init__("backfill input verification failed")
+        self.target_date = target_date
+
+
 @dataclass(frozen=True)
 class BackfillPlan:
     targets: tuple[date, ...]

@@ -9,7 +9,7 @@ from datetime import date
 
 from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
 from src.config import config
-from src.domain.jquants_backfill_plan import BackfillDatasetBusyError
+from src.domain.jquants_backfill_plan import BackfillDatasetBusyError, BackfillInputVerificationError
 from src.domain.jquants_business_calendar import BusinessCalendarError
 from src.domain.jquants_consumer_contract import ConsumerContractError
 from src.infrastructure.market_data.jquants_calendar_store import JQuantsCalendarStore
@@ -43,6 +43,12 @@ def main(argv: list[str] | None = None) -> int:
             ),
         )
         plan = planner.plan(args.dataset, args.start, args.end, date.today())
+    except BackfillInputVerificationError as exc:
+        print(json.dumps({
+            "status": "FAILED", "error_category": "INPUT_VERIFICATION_FAILED",
+            "dataset": args.dataset, "target_date": exc.target_date.isoformat(),
+        }))
+        return 1
     except (BackfillDatasetBusyError, BusinessCalendarError, ConsumerContractError,
             JQuantsRawStoreError, JQuantsCanonicalError, OSError, ValueError) as exc:
         print(json.dumps({"status": "FAILED", "error_category": type(exc).__name__}))

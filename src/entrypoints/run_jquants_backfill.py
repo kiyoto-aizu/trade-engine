@@ -15,7 +15,7 @@ from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
 from src.application.jquants_backfill_usecase import JQuantsBackfillUseCase, jst_today
 from src.application.jquants_single_day_ingestion import JQuantsSingleDayIngestion
 from src.config import config
-from src.domain.jquants_backfill_plan import BackfillDatasetBusyError
+from src.domain.jquants_backfill_plan import BackfillDatasetBusyError, BackfillInputVerificationError
 from src.domain.jquants_business_calendar import BusinessCalendarError
 from src.domain.jquants_backfill_policy import DAILY_BUDGET_SECONDS
 from src.domain.jquants_consumer_contract import ConsumerContractError
@@ -132,6 +132,12 @@ def main(argv: list[str] | None = None) -> int:
             "stop_flag": None, "stop_flag_status": "UNKNOWN_LOCK_HELD",
         }, sort_keys=True))
         return 2
+    except BackfillInputVerificationError as exc:
+        print(json.dumps({
+            "status": "FAILED", "error_category": "INPUT_VERIFICATION_FAILED",
+            "dataset": args.dataset, "target_date": exc.target_date.isoformat(),
+        }))
+        return 1
     except (BackfillDatasetBusyError, BackfillStateError, BusinessCalendarError, ConsumerContractError,
             JQuantsRawStoreError, JQuantsCanonicalError, OSError, ValueError, sqlite3.Error) as exc:
         print(json.dumps({"status": "FAILED", "error_category": type(exc).__name__}))

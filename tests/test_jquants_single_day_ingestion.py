@@ -232,8 +232,7 @@ def test_master_failed_attempt_with_unchanged_raw_is_not_complete(stores):
 
 
 def test_master_backfill_state_reports_lock_contention_and_corrupt_attempt(stores):
-    from src.domain.jquants_backfill_plan import BackfillDatasetBusyError
-    from src.infrastructure.market_data.jquants_canonical_store import JQuantsCanonicalError
+    from src.domain.jquants_backfill_plan import BackfillDatasetBusyError, BackfillInputVerificationError
     from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
 
     run(stores, Client([[master_row()]], "master"), dataset="master")
@@ -245,8 +244,9 @@ def test_master_backfill_state_reports_lock_contention_and_corrupt_attempt(store
             ledger.state("master", day)
     attempt = stores[1].directory / "master" / f"date={DAY}" / "ATTEMPT.json"
     attempt.write_text("{", encoding="ascii")
-    with pytest.raises(JQuantsCanonicalError, match="could not be verified"):
+    with pytest.raises(BackfillInputVerificationError) as error:
         ledger.state("master", day)
+    assert error.value.target_date == day
 
 
 def test_master_read_recovers_after_successful_refresh(stores):
@@ -859,6 +859,7 @@ def test_active_job_not_recovered_or_fetched_twice(stores):
 def test_backfill_retries_interrupted_attempt_with_published_raw(stores, tmp_path, dataset):
     from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
     from src.application.jquants_backfill_usecase import BackfillOutcome, JQuantsBackfillUseCase
+    from src.application.jquants_ops_reporting import JQuantsReportedIngestion
     from src.infrastructure.market_data.jquants_backfill_state import JQuantsBackfillStateStore
     from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
 
@@ -870,7 +871,8 @@ def test_backfill_retries_interrupted_attempt_with_published_raw(stores, tmp_pat
 
     next_row = row(code="99990") if dataset == "daily" else master_row(code="99990")
     client = Client([[next_row]], dataset)
-    ingestion = JQuantsSingleDayIngestion(*stores, client_factory=lambda: client)
+    inner = JQuantsSingleDayIngestion(*stores, client_factory=lambda: client)
+    ingestion = JQuantsReportedIngestion(inner, SimpleNamespace(events=[]), lambda: None)
     day = date.fromisoformat(DAY)
 
     class Calendar:
@@ -895,6 +897,7 @@ def test_backfill_retries_interrupted_attempt_with_published_raw(stores, tmp_pat
 def test_backfill_rebuilds_incomplete_canonical_without_fetch(stores, tmp_path, monkeypatch, dataset, incomplete):
     from src.application.jquants_backfill_planner import JQuantsBackfillPlanner
     from src.application.jquants_backfill_usecase import BackfillOutcome, JQuantsBackfillUseCase
+    from src.application.jquants_ops_reporting import JQuantsReportedIngestion
     from src.infrastructure.market_data.jquants_backfill_state import JQuantsBackfillStateStore
     from src.infrastructure.market_data.jquants_raw_ledger_state import RawStoreLedgerState
 
@@ -920,7 +923,8 @@ def test_backfill_rebuilds_incomplete_canonical_without_fetch(stores, tmp_path, 
     def forbid_fetch():
         pytest.fail("canonical-only rebuild must not fetch")
 
-    ingestion = JQuantsSingleDayIngestion(*stores, client_factory=forbid_fetch)
+    inner = JQuantsSingleDayIngestion(*stores, client_factory=forbid_fetch)
+    ingestion = JQuantsReportedIngestion(inner, SimpleNamespace(events=[]), lambda: None)
     job = JQuantsBackfillUseCase(
         JQuantsBackfillPlanner(Calendar(), RawStoreLedgerState(*stores)), ingestion,
         JQuantsBackfillStateStore(tmp_path / "backfill-state"),
@@ -971,6 +975,7 @@ def test_backfill_stops_when_interrupted_looking_dataset_is_still_active(stores,
         result = job.run("daily", day, day)
         assert result.outcome is BackfillOutcome.STOPPED
         assert result.reason is StopReason.DATASET_ALREADY_RUNNING
+        assert result.processed == []
         assert other_client.calls == []
         assert state.failed_streak("daily") == 0
     finally:
@@ -1014,6 +1019,70 @@ def test_backfill_cli_reports_lock_conflict_during_planning(stores, tmp_path, mo
         assert result["failed"] == [DAY] and result["processed"] == []
     else:
         assert result == {"status": "FAILED", "error_category": "BackfillDatasetBusyError"}
+
+
+@pytest.mark.parametrize("dataset", ["daily", "master"])
+@pytest.mark.parametrize("damage", ["missing_parquet", "hash_mismatch", "missing_key", "invalid_attempt", "ledger_error"])
+@pytest.mark.parametrize("execute", [False, True])
+def test_backfill_cli_reports_corrupt_input_date(stores, tmp_path, monkeypatch, capsys, dataset, damage, execute):
+    from src.entrypoints import run_jquants_backfill as entry
+
+    original = row() if dataset == "daily" else master_row()
+    initial = run(stores, Client([[original]], dataset), dataset=dataset)
+    assert initial.status == "COMPLETE"
+    parquet = stores[1].parquet_path(dataset, DAY, initial.canonical_generation_id)
+    if damage == "missing_parquet":
+        parquet.unlink()
+    elif damage == "hash_mismatch":
+        parquet.write_bytes(b"corrupt")
+    elif damage == "missing_key":
+        manifest_path = parquet.parent / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="ascii"))
+        manifest.pop("raw_generation_id")
+        manifest_path.write_text(json.dumps(manifest), encoding="ascii")
+    elif damage == "invalid_attempt":
+        (parquet.parent.parent.parent / "ATTEMPT.json").write_text("{", encoding="ascii")
+    else:
+        import sqlite3
+
+        def fail_ledger(**kwargs):
+            raise sqlite3.DatabaseError("private storage details")
+
+        monkeypatch.setattr(stores[0], "get_state_for", fail_ledger)
+
+    day = date.fromisoformat(DAY)
+
+    class Calendar:
+        def categories(self, start, end):
+            return {day: 1}
+
+    class NoFetch:
+        def run(self, **kwargs):
+            pytest.fail("corrupt input must not invoke ingestion")
+
+    monkeypatch.setattr(entry, "jst_today", lambda: day)
+    monkeypatch.setattr(entry.config, "JQUANTS_BACKFILL_STATE_DIRECTORY", tmp_path / "backfill-state")
+    monkeypatch.setattr(entry, "JQuantsRawStore", lambda: stores[0])
+    monkeypatch.setattr(entry, "JQuantsCanonicalStore", lambda _: stores[1])
+    monkeypatch.setattr(entry, "JQuantsCalendarStore", lambda _: Calendar())
+    monkeypatch.setattr(entry, "JQuantsSingleDayIngestion", lambda *args, **kwargs: NoFetch())
+    args = ["--dataset", dataset, "--from", DAY, "--to", DAY]
+    if execute:
+        args.append("--execute")
+    assert entry.main(args) == 1
+    output = capsys.readouterr()
+    result = json.loads(output.out)
+    if execute:
+        assert result["outcome"] == "STOPPED"
+        assert result["reason"] == "INPUT_VERIFICATION_FAILED"
+        assert result["failed"] == [DAY] and result["processed"] == []
+    else:
+        assert result == {
+            "status": "FAILED", "error_category": "INPUT_VERIFICATION_FAILED",
+            "dataset": dataset, "target_date": DAY,
+        }
+    assert "Traceback" not in output.err
+    assert "private storage details" not in output.out + output.err
 
 
 def test_direct_active_capture_lock_is_not_stolen_by_recovery(stores):

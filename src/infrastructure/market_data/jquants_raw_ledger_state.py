@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from datetime import date
+import sqlite3
 
-from src.domain.jquants_backfill_plan import BackfillDatasetBusyError
+import pyarrow as pa
+
+from src.domain.jquants_backfill_plan import BackfillDatasetBusyError, BackfillInputVerificationError
 from src.domain.jquants_datasets import ENDPOINTS
 from src.infrastructure.market_data.jquants_canonical_store import (
     JQuantsCanonicalError, JQuantsCanonicalStore, JQuantsStaleSchemaError,
 )
 from src.infrastructure.market_data.jquants_raw_store import (
-    JQuantsDatasetAlreadyRunningError, JQuantsRawStore,
+    JQuantsDatasetAlreadyRunningError, JQuantsRawStore, JQuantsRawStoreError,
 )
 
 
@@ -20,22 +23,29 @@ class RawStoreLedgerState:
         self._canonical_store = canonical_store
 
     def state(self, dataset: str, target_date: date) -> str | None:
-        state = self._raw_store.get_state_for(
-            kind=dataset, endpoint=ENDPOINTS[dataset],
-            conditions={"date": target_date.isoformat()},
-        )
-        if dataset == "master" or (
-            dataset == "daily" and state is not None and state.value == "COMPLETE"
-        ):
-            try:
+        if dataset == "minute":
+            state = self._raw_store.get_state_for(
+                kind=dataset, endpoint=ENDPOINTS[dataset],
+                conditions={"date": target_date.isoformat()},
+            )
+            return None if state is None else state.value
+        try:
+            state = self._raw_store.get_state_for(
+                kind=dataset, endpoint=ENDPOINTS[dataset],
+                conditions={"date": target_date.isoformat()},
+            )
+            if dataset == "master" or (state is not None and state.value == "COMPLETE"):
                 with self._raw_store.publication_read_lock(
                     kind=dataset, endpoint=ENDPOINTS[dataset],
                     conditions={"date": target_date.isoformat()},
                 ):
                     return self._state(dataset, target_date)
-            except JQuantsDatasetAlreadyRunningError:
-                raise BackfillDatasetBusyError(target_date) from None
-        return None if state is None else state.value
+            return None if state is None else state.value
+        except JQuantsDatasetAlreadyRunningError:
+            raise BackfillDatasetBusyError(target_date) from None
+        except (JQuantsCanonicalError, JQuantsRawStoreError, OSError, sqlite3.Error,
+                ValueError, KeyError, TypeError, pa.ArrowException) as exc:
+            raise BackfillInputVerificationError(target_date) from exc
 
     def _state(self, dataset: str, target_date: date) -> str | None:
         state = self._raw_store.get_state_for(

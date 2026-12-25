@@ -98,6 +98,47 @@ def test_order_single_lock_calendar_contract_and_no_refresh(tmp_path):
     assert list((tmp_path / "metrics").glob("*/date=*/*.json")) == []
 
 
+def test_backfill_verification_failure_reports_target_and_notifies(tmp_path):
+    target = DAY - timedelta(days=2)
+    backfill = BackfillResult(
+        "daily", BackfillOutcome.STOPPED,
+        reason=StopReason.INPUT_VERIFICATION_FAILED, failed=[target],
+    )
+    job, _, calls = ops(tmp_path, backfill=backfill)
+    result = job.run(NOW, scheduled=True)
+    event = next(item for item in result["events"] if item["stage"] == "BACKFILL")
+    assert result["exit_code"] == 1
+    assert event["reason"] == "INPUT_VERIFICATION_FAILED"
+    assert event["target_day"] == target.isoformat()
+    assert any(call[0] == "notify" and call[1].reason == "INPUT_VERIFICATION_FAILED" for call in calls)
+
+
+def test_backfill_lock_conflict_is_not_counted_as_processed(tmp_path):
+    from src.application.jquants_single_day_ingestion import JQuantsIngestionSummary
+
+    job, state, _ = ops(tmp_path)
+    target = DAY - timedelta(days=2)
+    plan = BackfillPlan(
+        targets=(target,), holidays=(), completed=(), in_progress=(), attention=(),
+        out_of_contract=(), holiday_with_ledger=(),
+    )
+
+    class Ingestion:
+        def run(self, *, dataset, date):
+            summary = JQuantsIngestionSummary(dataset, date, status="FAILED")
+            summary.error_category = "DATASET_ALREADY_RUNNING"
+            return summary
+
+    job.backfill_factory = lambda: JQuantsBackfillUseCase(
+        SimpleNamespace(plan=lambda *args: plan), Ingestion(), state,
+        raw_directory=tmp_path / "raw", canonical_directory=tmp_path / "canonical",
+        today_provider=lambda: DAY, volume_probe=lambda _: (500 * 1000**3, 1),
+    )
+    result = job.run(NOW, scheduled=True)
+    assert result["exit_code"] == 1
+    assert job.backfill_processed_counts["daily"] == 0
+
+
 @pytest.mark.parametrize("scheduled", [False, True])
 def test_auto_daily_and_recovery_preserve_minute(tmp_path, scheduled):
     from src.application.jquants_backfill_planner import JQuantsBackfillPlanner

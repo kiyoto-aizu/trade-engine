@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, time, timezone
 from uuid import uuid4
 
 from src.application.jquants_execution_guard import JQuantsExecutionBlockedError
+from src.domain.jquants_backfill_policy import StopReason
 from src.domain.jquants_contract_range import calculate_earliest_available_date
 from src.domain.jquants_ops_policy import JQuantsOpsEvent, REASONS, STATUSES, daily_ready
 from src.application.jquants_ops_reporting import build_ops_summary, daily_event_records
@@ -206,12 +207,16 @@ class JQuantsOpsOrchestration:
         stop_scope = stop_flag.get("scope", "NONE")
         stop_reason = stop_flag.get("reason")
         is_flagged = stop_scope in ("BACKFILL_FLAG", "ALL_FLAG")
+        input_failed = result.reason is StopReason.INPUT_VERIFICATION_FAILED
         self.event(
             "BACKFILL", now, result.exit_code, result.outcome.value,
-            stop_reason if is_flagged and stop_reason else result.outcome.value,
+            stop_reason if is_flagged and stop_reason else (
+                StopReason.INPUT_VERIFICATION_FAILED.value if input_failed else result.outcome.value
+            ),
             dataset, scope=stop_scope,
             scheduled=scheduled,
-            notify=result.outcome.value == "COMPLETED_WITH_REVIEW" or is_flagged,
+            notify=result.outcome.value == "COMPLETED_WITH_REVIEW" or is_flagged or input_failed,
+            target_day=result.failed[0].isoformat() if input_failed and result.failed else None,
         )
         self.event("OPS", now, self.reporter.exit_code, self._status(),
                    scope=(state.stop_flag() or {}).get("scope", "NONE"),
