@@ -50,6 +50,16 @@ class MarketInputResult:
     generations: tuple[ConsumerRecord, ...] = ()
 
 
+@dataclass(frozen=True)
+class BacktestPeriodResult:
+    """A production-only canonical signal period; no bars or prices are exposed."""
+
+    inputs: tuple[MarketInputResult, ...]
+    generations: tuple[ConsumerRecord, ...]
+    complete: bool = False
+    accepted_for_real_data: bool = False
+
+
 def _decimal(value: float | None) -> Decimal | None:
     return None if value is None else Decimal(str(value))
 
@@ -140,3 +150,67 @@ class SwingMarketInput:
             bars_by_code=dict(bars), master_rows=master_rows, listed_periods=listed_periods,
         )
         return MarketInputResult(signal, None, None, (daily.record, master.record))
+
+
+class SwingBacktestCanonicalLoader:
+    """Load production canonical signals for replay dates without enabling real-data acceptance."""
+
+    def __init__(self, market_input: SwingMarketInput) -> None:
+        self._market_input = market_input
+
+    def load_period(
+        self, *, signal_dates: Sequence[date], today: date,
+        business_days: Sequence[date], future_business_days: Sequence[date],
+        mode: SignalMode = SignalMode.PRODUCTION,
+        listed_periods: Sequence[ListedPeriod] = (),
+    ) -> BacktestPeriodResult:
+        dates = tuple(signal_dates)
+        if (
+            not dates or tuple(dates) != tuple(sorted(set(dates)))
+            or any(signal_date > today for signal_date in dates)
+            or any(signal_date not in business_days for signal_date in dates)
+        ):
+            raise ValueError("invalid backtest canonical signal period")
+        windows = tuple(business_days)
+        future = tuple(future_business_days)
+        def future_window(signal_date: date) -> tuple[date, ...]:
+            following = tuple(day for day in windows if day > signal_date)
+            following += tuple(day for day in future if day > signal_date)
+            unique = tuple(dict.fromkeys(following))
+            return unique[:FUTURE_BUSINESS_DAYS]
+        for signal_date in dates:
+            index = windows.index(signal_date)
+            if mode is SignalMode.PRODUCTION and index < PRODUCTION_WINDOW - 1:
+                return BacktestPeriodResult((), (), False, False)
+            if len(future_window(signal_date)) != FUTURE_BUSINESS_DAYS:
+                return BacktestPeriodResult((), (), False, False)
+        inputs = []
+        generations = []
+        seen_generations = set()
+        for signal_date in dates:
+            index = windows.index(signal_date)
+            start = (
+                index - PRODUCTION_WINDOW + 1
+                if mode is SignalMode.PRODUCTION
+                else 0
+            )
+            result = self._market_input.load(
+                signal_date=signal_date,
+                today=today,
+                business_days=windows[start:index + 1],
+                future_business_days=future_window(signal_date),
+                mode=mode,
+                listed_periods=listed_periods,
+            )
+            inputs.append(result)
+            if result.signal_input is None:
+                return BacktestPeriodResult((), (), False, False)
+            for record in result.generations:
+                identity = (
+                    record.dataset, record.schema_version, record.start, record.end,
+                    tuple((ref.date, ref.generation_id) for ref in record.generations),
+                )
+                if identity not in seen_generations:
+                    seen_generations.add(identity)
+                    generations.append(record)
+        return BacktestPeriodResult(tuple(inputs), tuple(generations), True, False)

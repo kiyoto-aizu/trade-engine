@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from datetime import date
 from decimal import Decimal, localcontext
+from fractions import Fraction
 
 from src.domain.swing.models import (
     EXACT_DECIMAL_CONTEXT,
@@ -119,3 +120,38 @@ def extract_provided_adjusted_closes(
         if bar.close is not None and bar.close > 0 and bar.adj_close is not None and bar.adj_close > 0
     )
     return AdjustedCloseSeries(code=code, closes=points)
+
+
+def validate_research_adjustment_consistency(
+    code: str, bars: Sequence[DailyBar], business_days: Sequence[date],
+) -> None:
+    """Check necessary internal consistency, not provenance or completeness of corporate actions."""
+    days = tuple(business_days)
+    if (
+        not isinstance(code, str) or not code or not days
+        or days != tuple(sorted(set(days))) or len(bars) != len(days)
+        or any(bar.code != code or bar.date != day for bar, day in zip(bars, days))
+    ):
+        raise ValueError("invalid research adjustment series")
+    previous_ratio: Fraction | None = None
+    for bar in bars:
+        factor = bar.adj_factor
+        if not isinstance(factor, Decimal) or not factor.is_finite() or factor <= 0:
+            raise ValueError("research adjustment data is incomplete or invalid")
+        pairs = (
+            (bar.open, bar.adj_open), (bar.high, bar.adj_high),
+            (bar.low, bar.adj_low), (bar.close, bar.adj_close),
+        )
+        ratios = []
+        for raw, adjusted in pairs:
+            if (
+                not isinstance(raw, Decimal) or not raw.is_finite() or raw <= 0
+                or not isinstance(adjusted, Decimal) or not adjusted.is_finite() or adjusted <= 0
+            ):
+                raise ValueError("research adjustment data is incomplete or invalid")
+            ratios.append(Fraction(adjusted) / Fraction(raw))
+        if any(ratio != ratios[0] for ratio in ratios[1:]):
+            raise ValueError("research adjusted prices use inconsistent daily ratios")
+        if previous_ratio is not None and previous_ratio != ratios[0] * Fraction(factor):
+            raise ValueError("research adjusted prices use inconsistent dates")
+        previous_ratio = ratios[0]
