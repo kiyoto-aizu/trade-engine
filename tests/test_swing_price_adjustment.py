@@ -4,7 +4,9 @@ from decimal import Decimal
 import pytest
 
 from src.domain.swing.models import AdjustmentAnomalyKind
-from src.domain.swing.price_adjustment import calculate_adjusted_closes, extract_provided_adjusted_closes
+from src.domain.swing.price_adjustment import (
+    calculate_adjusted_closes, extract_provided_adjusted_closes, validate_research_adjustment_consistency,
+)
 from tests.swing_builders import code, make_bar, make_bars, make_business_days
 
 D = Decimal
@@ -133,3 +135,27 @@ def test_provided_series_uses_adj_close_and_skips_non_trading_days():
 
     assert [day for day, _ in adjusted(series)] == [DAYS[0], *DAYS[2:]]
     assert adjusted(series)[0][1] == D("50")
+
+
+def test_research_adjustment_checks_split_across_dates():
+    bars = make_bars(STOCK, DAYS[:2], ["200", "100"])
+    bars[0] = replace(bars[0], adj_open=D("100"), adj_high=D("100"),
+                      adj_low=D("100"), adj_close=D("100"))
+    bars[1] = replace(bars[1], adj_factor=D("0.5"))
+    validate_research_adjustment_consistency(STOCK, bars, DAYS[:2])
+
+    stale = [make_bar(STOCK, DAYS[0], "200"), bars[1]]
+    with pytest.raises(ValueError, match="inconsistent dates"):
+        validate_research_adjustment_consistency(STOCK, stale, DAYS[:2])
+
+
+def test_research_adjustment_rejects_mixed_intraday_basis_and_missing_values():
+    bar = make_bar(STOCK, DAYS[0], "100")
+    with pytest.raises(ValueError, match="daily ratios"):
+        validate_research_adjustment_consistency(STOCK, [replace(bar, adj_high=D("99"))], DAYS[:1])
+    with pytest.raises(ValueError, match="incomplete"):
+        validate_research_adjustment_consistency(STOCK, [replace(bar, adj_factor=None)], DAYS[:1])
+    with pytest.raises(ValueError, match="incomplete"):
+        validate_research_adjustment_consistency(STOCK, [replace(bar, adj_open=None)], DAYS[:1])
+    with pytest.raises(ValueError, match="series"):
+        validate_research_adjustment_consistency(STOCK, [bar], DAYS[:2])

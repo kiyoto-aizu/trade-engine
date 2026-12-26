@@ -6,6 +6,7 @@ import pytest
 
 from src.application.swing.paper_session_models import PaperPhaseInput, PaperRiskLimits, PaperSessionState
 from src.application.swing.steps.paper_planning import plan_paper_entries, plan_paper_exits
+from src.application.swing.steps.paper_safety import check_paper_order
 from src.domain.swing.models import (
     Candidate, Phase, ReasonCode, SignalDecision, SignalMode, WindowSum,
 )
@@ -65,7 +66,7 @@ def test_stale_signal_is_not_used_for_new_entry():
     assert skipped == (("", ReasonCode.NO_TRADE_DATA_MISSING),)
 
 
-def test_paper_rejects_research_signal_mode():
+def test_paper_rejects_research_signal_mode_and_unapproved_parameter_version():
     broker = client(PaperBrokerState(Decimal("300000")))
     state = PaperSessionState(PaperLedger(Decimal("300000"), {}), Decimal("300000"))
     data = market()
@@ -75,6 +76,23 @@ def test_paper_rejects_research_signal_mode():
             state, broker.snapshot(), phase=Phase.EVENING, day=DAYS[0], market=data,
             limits=LIMITS, fee_rate=FEE, make_id=lambda: "entry",
         )
+    data = replace(data, signal=replace(data.signal, mode=SignalMode.PRODUCTION, params_version="unapproved"))
+    with pytest.raises(ValueError, match="parameter version"):
+        plan_paper_entries(
+            state, broker.snapshot(), phase=Phase.EVENING, day=DAYS[0], market=data,
+            limits=LIMITS, fee_rate=FEE, make_id=lambda: "entry",
+        )
+
+
+def test_research_exit_safety_requires_explicit_replay_and_enforces_holdings():
+    state = PaperSessionState(PaperLedger(Decimal("0"), {SYMBOL: 100}), Decimal("20000"))
+    simulated = intent("research", Side.SELL, OrderType.REPLAY_RESEARCH_EXIT, "103.01", quantity=100)
+    assert check_paper_order(simulated, state, market(), LIMITS).reason is ReasonCode.LIMIT_VIOLATION
+    assert check_paper_order(simulated, state, market(), LIMITS, allow_replay_exit=True).reason is None
+    oversized = replace(simulated, quantity=200)
+    assert check_paper_order(oversized, state, market(), LIMITS, allow_replay_exit=True).reason is ReasonCode.MANUAL_REQUIRED
+    buy = replace(simulated, side=Side.BUY)
+    assert check_paper_order(buy, state, market(), LIMITS, allow_replay_exit=True).reason is ReasonCode.LIMIT_VIOLATION
 
 
 def test_missing_candidate_market_data_does_not_consume_available_slot():

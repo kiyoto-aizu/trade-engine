@@ -6,7 +6,11 @@ import pyarrow as pa
 import pytest
 
 from src.application.jquants_canonical_input import JQuantsCanonicalInputUseCase
-from src.application.swing.market_input import SwingBusinessCalendar, SwingMarketInput
+from src.application.swing.market_input import (
+    SwingBacktestCanonicalLoader,
+    SwingBusinessCalendar,
+    SwingMarketInput,
+)
 from src.domain.jquants_consumer_contract import ConsumerContractError, VERIFY_BROKEN, DayObservation
 from src.domain.jquants_business_calendar import BusinessCalendarError
 from src.domain.swing.models import F2_PARAMS_V1, ListedPeriod, MasterRow, ReasonCode, SignalMode
@@ -187,6 +191,63 @@ def test_window_must_be_contiguous_and_complete():
     assert load(service, business_days=DAYS[1:]).no_trade_reason is ReasonCode.DATA_NOT_READY
     assert load(service, future_business_days=FUTURE[1:]).no_trade_reason is ReasonCode.DATA_NOT_READY
     assert load(service, signal_date=DAYS[-2]).no_trade_reason is ReasonCode.DATA_NOT_READY
+
+
+def test_backtest_canonical_period_records_generations_but_never_accepts_real_data():
+    service, reader, _ = build()
+    loader = SwingBacktestCanonicalLoader(service)
+    result = loader.load_period(
+        signal_dates=(DAYS[-1],),
+        today=DAYS[-1],
+        business_days=DAYS,
+        future_business_days=FUTURE,
+    )
+    assert result.accepted_for_real_data is False
+    assert result.complete is True
+    assert len(result.inputs) == 1
+    assert result.inputs[0].signal_input is not None
+    assert {record.dataset for record in result.generations} == {"daily", "master"}
+
+
+def test_backtest_canonical_period_supports_consecutive_signals_with_future_window():
+    service, _, _ = build()
+    loader = SwingBacktestCanonicalLoader(service)
+    consecutive_business_days = DAYS + FUTURE[:1]
+    extra_future = FUTURE + (FUTURE[-1] + timedelta(days=1),)
+    result = loader.load_period(
+        signal_dates=(consecutive_business_days[-2], consecutive_business_days[-1]),
+        today=consecutive_business_days[-1],
+        business_days=consecutive_business_days,
+        future_business_days=extra_future,
+    )
+    assert result.complete is True
+    assert len(result.inputs) == 2
+    assert result.accepted_for_real_data is False
+
+
+def test_backtest_canonical_period_fails_closed_on_missing_window_or_data():
+    service, reader, _ = build()
+    loader = SwingBacktestCanonicalLoader(service)
+    too_early = loader.load_period(
+        signal_dates=(DAYS[118],),
+        today=DAYS[-1],
+        business_days=DAYS,
+        future_business_days=FUTURE,
+    )
+    assert too_early.accepted_for_real_data is False
+    assert too_early.complete is False
+    assert too_early.inputs == ()
+
+    reader.missing.add(("daily", DAYS[20]))
+    missing = loader.load_period(
+        signal_dates=(DAYS[-1],),
+        today=DAYS[-1],
+        business_days=DAYS,
+        future_business_days=FUTURE,
+    )
+    assert missing.accepted_for_real_data is False
+    assert missing.complete is False
+    assert missing.inputs == ()
 
 
 def test_research_refuses_unverified_adjustment_basis():

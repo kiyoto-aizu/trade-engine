@@ -22,6 +22,7 @@ class PaperStage(StrEnum):
 
 
 class OrderType(IntEnum):
+    REPLAY_RESEARCH_EXIT = -1
     CLOSE_MORNING = 15
     CLOSE_AFTERNOON = 16
     LIMIT = 20

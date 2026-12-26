@@ -8,7 +8,9 @@
 from __future__ import annotations
 
 import struct
-from collections.abc import Sequence
+from collections import deque
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, localcontext
 from fractions import Fraction
@@ -22,6 +24,8 @@ from src.domain.swing.models import (
     Candidate,
     DailyBar,
     F2Params,
+    F2_PARAMS_V1,
+    ListedPeriod,
     MasterRow,
     ReasonCode,
     SignalDecision,
@@ -164,6 +168,7 @@ def _evaluate_stock(
     sma: WindowSum,
     master_row: MasterRow | None,
     days: Sequence[date],
+    research_history_counts: dict[str, int] | None = None,
 ) -> tuple[object, Candidate] | None:
     """C2・C3・C4・C6・C7 を判定する。満たせば（並び順のキー, 候補）を返す。"""
     mode, params, code = signal_input.mode, signal_input.params, series.code
@@ -174,7 +179,13 @@ def _evaluate_stock(
     if not is_close_price_satisfied(latest.close, params, mode):
         return None
     bars_by_date = index_bars_by_date(signal_input.bars_by_code.get(code, ()), signal_input.signal_date)
-    history_bars = count_history_bars(bars_by_date, days, signal_input.signal_date, mode)
+    if research_history_counts is None:
+        history_bars = count_history_bars(bars_by_date, days, signal_input.signal_date, mode)
+    else:
+        current = bars_by_date.get(signal_input.signal_date)
+        history_bars = (
+            research_history_counts[code] if current is not None and _has_research_complete_prices(current) else 0
+        )
     if history_bars < params.min_history_bars:
         return None
     adjusted_close = _latest_adjusted(series, mode)
@@ -232,6 +243,12 @@ def _build_series(
 
 def decide_candidates(signal_input: SignalInput) -> SignalDecision:
     """シグナル日 t の候補を、25日線乖離の深い順（同じ値ならコード順）に返す。t より後の入力は使わない。"""
+    return _decide_candidates(signal_input, None)
+
+
+def _decide_candidates(
+    signal_input: SignalInput, research_history_counts: dict[str, int] | None,
+) -> SignalDecision:
     mode, params, signal_date = signal_input.mode, signal_input.params, signal_input.signal_date
     days = select_days_until(signal_input.business_days, signal_date)
     snapshot = select_master_snapshot(signal_input.master_rows, signal_date, mode)
@@ -270,7 +287,9 @@ def decide_candidates(signal_input: SignalInput) -> SignalDecision:
     ranked: list[tuple[object, str, Candidate]] = []
     if is_satisfied:
         for code in sorted(eligible):
-            evaluated = _evaluate_stock(signal_input, eligible[code], smas[code], snapshot.get(code), days)
+            evaluated = _evaluate_stock(
+                signal_input, eligible[code], smas[code], snapshot.get(code), days, research_history_counts,
+            )
             if evaluated is not None:
                 ranked.append((evaluated[0], code, evaluated[1]))
     ranked.sort(key=lambda item: (item[0], item[1]))
@@ -286,3 +305,75 @@ def decide_candidates(signal_input: SignalInput) -> SignalDecision:
         anomalies=tuple(anomalies),
         skipped_limit_checks=skipped,
     )
+
+
+@dataclass
+class _ResearchHistory:
+    last_seen: DailyBar
+    recent: deque[DailyBar] = field(default_factory=lambda: deque(maxlen=max(
+        F2_PARAMS_V1.sma_period, F2_PARAMS_V1.turnover_period,
+    )))
+    complete_count: int = 0
+
+
+class ResearchSignalAccumulator:
+    """Incrementally reproduce research decisions without retaining the complete bar history."""
+
+    def __init__(self, business_days: Sequence[date]) -> None:
+        days = tuple(business_days)
+        if (
+            not days or any(type(day) is not date for day in days)
+            or days != tuple(sorted(set(days)))
+        ):
+            raise ValueError("invalid research signal calendar")
+        self._days = days
+        self._next_day = 0
+        self._histories: dict[str, _ResearchHistory] = {}
+
+    def advance(self, day: date, bars: Iterable[DailyBar]) -> None:
+        if self._next_day >= len(self._days) or day != self._days[self._next_day]:
+            raise ValueError("research signal days must follow the calendar")
+        prepared = []
+        seen: set[str] = set()
+        for bar in bars:
+            if (
+                type(bar) is not DailyBar or bar.date != day
+                or not isinstance(bar.code, str) or not bar.code or bar.code in seen
+            ):
+                raise ValueError("invalid research signal daily bar")
+            seen.add(bar.code)
+            valid = (
+                bar.close is not None and bar.close > 0
+                and bar.adj_close is not None and bar.adj_close > 0
+            )
+            prepared.append((bar, valid, _has_research_complete_prices(bar)))
+        for bar, valid, complete in prepared:
+            history = self._histories.get(bar.code)
+            if history is None:
+                history = _ResearchHistory(bar)
+                self._histories[bar.code] = history
+            history.last_seen = bar
+            history.complete_count += int(complete)
+            if valid:
+                history.recent.append(bar)
+        self._next_day += 1
+
+    def decide(
+        self, *, master_rows: Sequence[MasterRow], listed_periods: Sequence[ListedPeriod],
+    ) -> SignalDecision:
+        if self._next_day == 0:
+            raise ValueError("research signal history is empty")
+        bars_by_code = {
+            code: tuple(history.recent) if history.recent else (history.last_seen,)
+            for code, history in self._histories.items()
+        }
+        inputs = SignalInput(
+            mode=SignalMode.RESEARCH,
+            signal_date=self._days[self._next_day - 1],
+            business_days=self._days[:self._next_day],
+            bars_by_code=bars_by_code,
+            master_rows=master_rows,
+            listed_periods=listed_periods,
+        )
+        counts = {code: history.complete_count for code, history in self._histories.items()}
+        return _decide_candidates(inputs, counts)

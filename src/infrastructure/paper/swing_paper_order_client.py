@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal, localcontext
 
 from src.domain.swing.journal_replay import IntentSnapshot
 from src.domain.swing.models import DailyBar, EXACT_DECIMAL_CONTEXT
-from src.domain.swing.order_models import OrderStatus, OrderType, PaperStage, SendOutcome, SendResult, Side
+from src.domain.swing.order_models import Fill, OrderStatus, OrderType, PaperStage, SendOutcome, SendResult, Side
 from src.domain.swing.order_reject_reasons import RejectCategory
 from src.domain.swing.paper_account_events import account_event
 from src.domain.swing.shadow_position import ShadowPosition
@@ -23,11 +23,15 @@ from src.infrastructure.paper.swing_paper_trades import (
     mark_missed_exit_opportunities, record_paper_exit, settle_paper_trade_fractions, validate_paper_tracking,
 )
 
+ReplayExitPolicy = Callable[[PaperPosition, DailyBar, PaperStage, date, Sequence[date]], Fill | None]
+
 
 class SwingPaperOrderClient:
     """状態をメモリで保持し、約定判定は domain の関数へ委ねる。"""
 
-    def __init__(self, state: PaperBrokerState, *, fee_rate: Decimal) -> None:
+    def __init__(
+        self, state: PaperBrokerState, *, fee_rate: Decimal, replay_exit_policy: ReplayExitPolicy | None = None,
+    ) -> None:
         if (
             not state.cash.is_finite() or state.cash < 0 or state.next_order_number <= 0
             or not fee_rate.is_finite() or not 0 <= fee_rate < 1
@@ -37,6 +41,13 @@ class SwingPaperOrderClient:
             or any(not position.symbol or position.quantity <= 0 or position.entry_price <= 0
                    or position.target_price <= 0 for position in state.positions)
             or any(not order.order_id or order.intent.details is None for order in state.orders)
+            or (
+                replay_exit_policy is None and any(
+                    order.intent.details is not None
+                    and order.intent.details.order_type is OrderType.REPLAY_RESEARCH_EXIT
+                    for order in state.orders
+                )
+            )
             or f"paper-{state.next_order_number:08d}" in {order.order_id for order in state.orders}
             or any(fraction.cash < 0 or not fraction.cash.is_finite() for fraction in state.pending_fractions)
             or len({item.trade_id for item in state.shadow_positions}) != len(state.shadow_positions)
@@ -55,6 +66,7 @@ class SwingPaperOrderClient:
         validate_paper_tracking(state)
         self._state = state
         self._fee_rate = fee_rate
+        self._replay_exit_policy = replay_exit_policy
 
     def _commit_account(self, updated: PaperBrokerState) -> None:
         event = account_event(
@@ -144,9 +156,13 @@ class SwingPaperOrderClient:
                 return cost <= self._state.cash - reserved
         if intent.side is not Side.SELL:
             raise ValueError("invalid paper side")
+        if details.order_type is OrderType.REPLAY_RESEARCH_EXIT:
+            if self._replay_exit_policy is None or details.price <= 0:
+                raise ValueError("research exit order requires replay policy")
         if details.order_type not in {
             OrderType.LIMIT, OrderType.FUNARI_MORNING, OrderType.FUNARI_AFTERNOON,
             OrderType.CLOSE_MORNING, OrderType.CLOSE_AFTERNOON,
+            OrderType.REPLAY_RESEARCH_EXIT,
         }:
             raise ValueError("invalid paper sell")
         if details.order_type in {OrderType.CLOSE_MORNING, OrderType.CLOSE_AFTERNOON}:
@@ -240,6 +256,26 @@ class SwingPaperOrderClient:
         ):
             raise ValueError("paper simulation stages out of order")
         positions = {position.symbol: position for position in self._state.positions}
+        expected_replay_exits: dict[str, Fill] = {}
+        if self._replay_exit_policy is not None:
+            for position in positions.values():
+                bar = bars.get(position.symbol)
+                if bar is None or bar.code != position.symbol or bar.date != day:
+                    raise ValueError("research exit lacks a daily bar")
+                active = [
+                    order for order in self._state.orders
+                    if order.status is OrderStatus.WORKING and order.intent.side is Side.SELL
+                    and order.intent.symbol == position.symbol and order.intent.details is not None
+                    and order.intent.details.order_type is OrderType.REPLAY_RESEARCH_EXIT
+                    and order.intent.details.target_day <= day <= order.intent.details.expires_on
+                    and order.intent.quantity == position.quantity
+                ]
+                if len(active) != 1:
+                    raise ValueError("research exit requires an active sell order")
+                fill = self._replay_exit_policy(position, bar, stage, day, business_days)
+                if fill is not None:
+                    expected_replay_exits[position.symbol] = fill
+        executed_replay_exits: set[str] = set()
         orders = list(self._state.orders)
         shadow_positions = list(self._state.shadow_positions)
         trades = self._state.trades
@@ -260,11 +296,20 @@ class SwingPaperOrderClient:
                 raise ValueError("paper adjustment factor is missing")
             if bar.adj_factor is not None and (not bar.adj_factor.is_finite() or bar.adj_factor <= 0):
                 raise ValueError("invalid paper adjustment factor")
-            fill = calculate_paper_fill(
-                order, positions.get(order.intent.symbol), bar, stage, day, business_days,
-                allow_d1_take_profit=allow_d1_take_profit,
-                allow_d10_morning_take_profit=allow_d10_morning_take_profit,
-            )
+            if self._replay_exit_policy is not None and order.intent.side is Side.SELL:
+                if details.order_type is not OrderType.REPLAY_RESEARCH_EXIT:
+                    raise ValueError("research exit requires a simulated order")
+                fill = expected_replay_exits.get(order.intent.symbol)
+                if fill is not None and (
+                    order.intent.symbol in executed_replay_exits or fill.quantity != order.intent.quantity
+                ):
+                    raise ValueError("research exit does not match the paper order")
+            else:
+                fill = calculate_paper_fill(
+                    order, positions.get(order.intent.symbol), bar, stage, day, business_days,
+                    allow_d1_take_profit=allow_d1_take_profit,
+                    allow_d10_morning_take_profit=allow_d10_morning_take_profit,
+                )
             if fill is not None:
                 previous_position = positions.get(order.intent.symbol)
                 cash = apply_paper_fill(cash, positions, order, fill, day, self._fee_rate, tick_groups)
@@ -282,11 +327,17 @@ class SwingPaperOrderClient:
                         trades, previous_position, fill, day=day, stage=stage, fee_rate=self._fee_rate,
                         business_days=business_days,
                     )
-                orders[index] = replace(order, status=OrderStatus.FILLED, fill_price=fill.price, fill_day=day)
+                    if self._replay_exit_policy is not None:
+                        executed_replay_exits.add(order.intent.symbol)
+                orders[index] = replace(
+                    order, status=OrderStatus.FILLED, fill_price=fill.price, fill_day=day, fill_stage=stage,
+                )
             elif order.intent.side is Side.BUY and stage is PaperStage.OPEN:
                 orders[index] = replace(order, status=OrderStatus.EXPIRED)
             elif stage is PaperStage.CLOSE and day == details.expires_on:
                 orders[index] = replace(order, status=OrderStatus.EXPIRED)
+        if executed_replay_exits != set(expected_replay_exits):
+            raise ValueError("research exit was not executed as planned")
         if cash < 0:
             raise ValueError("paper cash became negative")
         fractions = self._state.pending_fractions
