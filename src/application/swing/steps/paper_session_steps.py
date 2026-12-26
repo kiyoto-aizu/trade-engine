@@ -13,7 +13,9 @@ from src.application.swing.calendar_validation import BusinessCalendarPort, vali
 from src.application.swing.paper_session_models import (
     PaperPhaseInput, PaperRiskLimits, PaperSendCount, PaperSessionState,
 )
-from src.application.swing.paper_session_ports import PaperPhaseInputProvider, PaperSessionBrokerPort, PaperSessionSave
+from src.application.swing.paper_session_ports import (
+    PaperAccountView, PaperExitPlanner, PaperPhaseInputProvider, PaperSessionBrokerPort, PaperSessionSave,
+)
 from src.application.swing.steps.order_dispatch import (
     DispatchFrozen, DispatchJournalPort, dispatch_intent,
 )
@@ -37,6 +39,11 @@ class PaperSessionSteps:
         market_input: PaperPhaseInputProvider, limits: PaperRiskLimits, fee_rate: Decimal,
         calendar: BusinessCalendarPort,
         make_id: Callable[[], str], save: PaperSessionSave, external_stop: Callable[[], StopState],
+        entry_planner: Callable[
+            [PaperSessionState, PaperAccountView, Phase, date, PaperPhaseInput],
+            tuple[tuple[IntentSnapshot, ...], tuple[tuple[str, ReasonCode], ...]],
+        ] | None = None,
+        exit_planner: PaperExitPlanner | None = None,
     ) -> None:
         validate_paper_session_configuration(state, limits, fee_rate)
         self._state = state
@@ -49,6 +56,8 @@ class PaperSessionSteps:
         self._make_id = make_id
         self._save = save
         self._external_stop = external_stop
+        self._entry_planner = entry_planner
+        self._exit_planner = exit_planner
         self._market: PaperPhaseInput | None = None
         self._plan_day: date | None = None
         self._last_reject_category: RejectCategory | None = None
@@ -303,15 +312,25 @@ class PaperSessionSteps:
                     *self._state.skipped, (day, phase, "", ReasonCode.NO_TRADE_DATA_MISSING),
                 ))
                 return ()
-            intents, skipped = plan_paper_entries(
-                self._state, self._broker.snapshot(), phase=phase, day=day, market=market,
-                limits=self.limits, fee_rate=self._fee_rate, make_id=self._make_id,
-            )
+            if self._entry_planner is None:
+                intents, skipped = plan_paper_entries(
+                    self._state, self._broker.snapshot(), phase=phase, day=day, market=market,
+                    limits=self.limits, fee_rate=self._fee_rate, make_id=self._make_id,
+                )
+            else:
+                intents, skipped = self._entry_planner(
+                    self._state, self._broker.snapshot(), phase, day, market,
+                )
         else:
-            intents, skipped, manual = plan_paper_exits(
-                self._state, self._broker.snapshot(), phase=phase, day=day, market=market,
-                make_id=self._make_id,
-            )
+            if self._exit_planner is None:
+                intents, skipped, manual = plan_paper_exits(
+                    self._state, self._broker.snapshot(), phase=phase, day=day, market=market,
+                    make_id=self._make_id,
+                )
+            else:
+                intents, skipped, manual = self._exit_planner(
+                    self._state, self._broker.snapshot(), phase, day, market,
+                )
             if manual:
                 self.hold_symbols(manual)
         self._state = replace(self._state, skipped=(
@@ -331,7 +350,7 @@ class PaperSessionSteps:
         with self._freeze_on_failure():
             result = dispatch_intent(
                 intent, state=self, journal=self._journal, client=self,
-                guard=PaperGuard(self, self._market),
+                guard=PaperGuard(self, self._market, allow_replay_exit=self._exit_planner is not None),
             )
         if result.stop_reason is not None and intent.details is not None:
             self._state = replace(self._state, skipped=(

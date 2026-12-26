@@ -7,11 +7,13 @@ from src.domain.swing.models import (
     F2_PARAMS_V1,
     AdjustmentAnomalyKind,
     BreadthResult,
+    ListedPeriod,
     ReasonCode,
     SignalMode,
     WindowSum,
 )
 from src.domain.swing.signal_rules import (
+    ResearchSignalAccumulator,
     decide_candidates,
     is_breadth_satisfied,
     is_close_price_satisfied,
@@ -26,6 +28,7 @@ from tests.swing_builders import (
     make_bars,
     make_business_days,
     make_master,
+    make_bar,
 )
 
 D = Decimal
@@ -47,6 +50,65 @@ def decide(bars, mode=PRODUCTION, days=DAYS, **kwargs):
 
 def candidate_codes(decision):
     return [candidate.code for candidate in decision.candidates]
+
+
+def test_incremental_research_decisions_match_full_history():
+    days = make_business_days(145)
+    stocks = [code(number) for number in range(1, 7)]
+    listed = tuple(
+        ListedPeriod(stock[:4], days[0 if index != 4 else 20], days[115] if index == 5 else None)
+        for index, stock in enumerate(stocks)
+    )
+    masters = tuple(make_master(stock, days[0]) for stock in stocks) + (
+        make_master(stocks[0], days[90], scale="TOPIX Mid400"),
+    )
+    histories = {stock: [] for stock in stocks}
+    incremental = ResearchSignalAccumulator(days)
+    saw_candidate = False
+    for index, day in enumerate(days):
+        daily = []
+        for number, stock in enumerate(stocks):
+            if (index + number) % 17 == 0:
+                continue
+            price = "85" if number == 0 and index % 8 == 7 else "100"
+            bar = make_bar(stock, day, price, turnover=None if index % 19 == 0 else "60000000")
+            if (index + number) % 31 == 0:
+                bar = replace(bar, adj_high=None)
+            if (index + number) % 37 == 0:
+                bar = replace(bar, adj_close=None)
+            if number == 3 and index < 30:
+                bar = replace(bar, close=None, adj_close=None)
+            if number == 1 and index % 23 == 0:
+                bar = replace(bar, adj_close=Decimal("98.7654321"))
+            daily.append(bar)
+            histories[stock].append(bar)
+        incremental.advance(day, daily)
+        expected = decide_candidates(build_input(
+            days[:index + 1], histories, mode=RESEARCH,
+            master_rows=masters, listed_periods=listed,
+        ))
+        actual = incremental.decide(master_rows=masters, listed_periods=listed)
+        assert actual == expected
+        saw_candidate |= bool(actual.candidates)
+    assert saw_candidate
+
+
+def test_incremental_research_rejects_missing_days_and_invalid_rows_without_advancing():
+    days = make_business_days(2)
+    incremental = ResearchSignalAccumulator(days)
+    bar = make_bar(CAND, days[0], "100")
+    with pytest.raises(ValueError, match="history is empty"):
+        incremental.decide(master_rows=(), listed_periods=())
+    with pytest.raises(ValueError, match="follow the calendar"):
+        incremental.advance(days[1], ())
+    with pytest.raises(ValueError, match="daily bar"):
+        incremental.advance(days[0], (bar, bar))
+    with pytest.raises(ValueError, match="daily bar"):
+        incremental.advance(days[0], (replace(bar, date=days[1]),))
+    incremental.advance(days[0], (bar,))
+    incremental.advance(days[1], ())
+    with pytest.raises(ValueError, match="follow the calendar"):
+        incremental.advance(days[1], ())
 
 
 # --- C4: 25日線乖離 ---------------------------------------------------------

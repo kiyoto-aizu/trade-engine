@@ -9,7 +9,7 @@ from typing import Protocol
 
 from src.application.swing.paper_session_models import PaperPhaseInput, PaperSessionState
 from src.domain.swing.journal_replay import IntentSnapshot
-from src.domain.swing.models import Phase
+from src.domain.swing.models import Phase, ReasonCode
 from src.domain.swing.order_models import OrderStatus, PaperStage, SendResult
 from src.domain.swing.paper_account_events import PaperAccountEvent
 
@@ -23,6 +23,9 @@ class PaperPositionView(Protocol):
 
     @property
     def entry_day(self) -> date: ...
+
+    @property
+    def entry_price(self) -> Decimal: ...
 
     @property
     def target_price(self) -> Decimal: ...
@@ -75,3 +78,11 @@ class PaperSessionBrokerPort(Protocol):
 
 PaperPhaseInputProvider = Callable[[Phase, date], PaperPhaseInput]
 PaperSessionSave = Callable[[PaperSessionState], None]
+PaperEntryPlanner = Callable[
+    [PaperSessionState, PaperAccountView, Phase, date, PaperPhaseInput],
+    tuple[tuple[IntentSnapshot, ...], tuple[tuple[str, ReasonCode], ...]],
+]
+PaperExitPlanner = Callable[
+    [PaperSessionState, PaperAccountView, Phase, date, PaperPhaseInput],
+    tuple[tuple[IntentSnapshot, ...], tuple[tuple[str, ReasonCode], ...], frozenset[str]],
+]

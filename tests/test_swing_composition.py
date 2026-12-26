@@ -9,17 +9,18 @@ from pathlib import Path
 
 import pytest
 
-from src.application.swing.composition import PaperRuntimeSnapshot, compose_paper
+from src.application.swing.composition import PaperRuntimeSnapshot, compose_paper, compose_replay
 from src.application.swing.paper_session_models import PaperSessionState
 from src.application.swing.simulated_day import simulate_day
 from src.application.swing.steps.order_dispatch import DispatchFrozen
 from src.domain.swing.models import Phase, ReasonCode
-from src.domain.swing.order_models import OrderStatus, PaperStage, SendOutcome, SendResult, Side
+from src.domain.swing.order_models import OrderStatus, OrderType, PaperStage, SendOutcome, SendResult, Side
 from src.domain.swing.order_reject_reasons import RejectCategory
 from src.domain.swing.paper_account_events import PaperLedger
 from src.domain.swing.safety import StopState, TradingMode
 from src.infrastructure.paper.swing_paper_order_client import PaperBrokerState, PaperPosition
 from tests.swing_builders import SyntheticBusinessCalendar, make_bar
+from tests.test_swing_paper_order_client import intent
 from tests.test_swing_paper_planning import DAYS, FEE, LIMITS, SYMBOL, market
 
 
@@ -65,6 +66,29 @@ def prepare_buy_day(composition, day):
 def test_paper_composition_uses_only_in_memory_broker():
     composition = compose_paper(**arguments())
     assert composition.broker.snapshot().cash == Decimal("300000")
+
+
+@pytest.mark.parametrize("option", ["replay_exit_planner", "replay_exit_policy"])
+def test_replay_exit_requires_planner_and_policy_together(option):
+    args = arguments()
+    replay_args = {key: args[key] for key in ("state", "fee_rate", "market_input", "limits", "calendar", "make_id")}
+    replay_args[option] = lambda *values: None
+    with pytest.raises(ValueError, match="configured together"):
+        compose_replay(**replay_args)
+
+
+def test_paper_composition_rejects_research_replay_session_state():
+    args = arguments()
+    replay_intent = intent("research", Side.SELL, OrderType.REPLAY_RESEARCH_EXIT, "103.01")
+    session = replace(args["state"].session, intents=(replay_intent,))
+    args["state"] = replace(args["state"], session=session)
+    with pytest.raises(ValueError, match="research replay state"):
+        compose_paper(**args)
+
+
+def test_paper_composition_does_not_accept_replay_policy():
+    with pytest.raises(TypeError, match="replay_exit_policy"):
+        compose_paper(**arguments(), replay_exit_policy=lambda *values: None)
 
 
 def test_paper_composition_import_does_not_load_config_or_market_store():

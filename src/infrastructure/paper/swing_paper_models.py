@@ -37,6 +37,7 @@ class PaperOrder:
     status: OrderStatus = OrderStatus.WORKING
     fill_price: Decimal | None = None
     fill_day: date | None = None
+    fill_stage: PaperStage | None = None
 
 
 @dataclass(frozen=True)
