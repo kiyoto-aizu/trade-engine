@@ -74,24 +74,31 @@ def run_synthetic(
     replay = []
     signal_day = business_days[119]
     signal_start = 0
-    signal_history = []
-    for history_day in business_days[signal_start:120]:
-        close = Decimal("80") if history_day == signal_day else Decimal("100")
-        signal_history.append(DailyBar(
-            code=symbols[0], date=history_day, open=close, high=close,
-            low=close, close=close, turnover_value=Decimal("100000000"),
-            adj_factor=Decimal("1"), adj_open=close, adj_high=close,
-            adj_low=close, adj_close=close,
-        ))
+    signal_history: dict[str, tuple[DailyBar, ...]] = {}
+    for symbol in symbols:
+        history = []
+        for history_day in business_days[signal_start:120]:
+            close = Decimal("80") if history_day == signal_day else Decimal("100")
+            history.append(DailyBar(
+                code=symbol, date=history_day, open=close, high=close,
+                low=close, close=close, turnover_value=Decimal("100000000"),
+                adj_factor=Decimal("1"), adj_open=close, adj_high=close,
+                adj_low=close, adj_close=close,
+            ))
+        signal_history[symbol] = tuple(history)
     signal_input = SignalInput(
         mode=SignalMode.PRODUCTION,
         signal_date=signal_day,
         business_days=tuple(business_days[:120]),
-        bars_by_code={symbols[0]: tuple(signal_history)},
-        master_rows=(MasterRow(
-            symbols[0], signal_day, "TOPIX Small 1", "0111", "011",
-        ),),
-        listed_periods=(ListedPeriod(symbols[0], business_days[0], None),),
+        bars_by_code=signal_history,
+        master_rows=tuple(
+            MasterRow(symbol, signal_day, "TOPIX Small 1", "0111", "011")
+            for symbol in symbols
+        ),
+        listed_periods=tuple(
+            ListedPeriod(symbol[:4], business_days[0], None)
+            for symbol in symbols
+        ),
     )
     signal_decision = decide_candidates(signal_input)
     for day in business_days[:days_count]:
@@ -121,8 +128,20 @@ def run_synthetic(
             (phase is Phase.EVENING and day == signal_day)
             or (phase is Phase.PRE_OPEN and day == next_signal_day)
         ) else None
+        replay_item = replay[business_days.index(day)]
+        mark_prices = {}
+        for symbol in symbols:
+            bar = replay_item.bars[symbol]
+            day_index = business_days.index(day)
+            selected = (
+                replay[day_index - 1].bars[symbol].close
+                if day_index > 0 and phase in {Phase.PRE_OPEN, Phase.AFTER_OPEN, Phase.PRE_CLOSE}
+                else bar.close
+            )
+            mark_prices[symbol] = selected if selected is not None else Decimal("80")
         return PaperPhaseInput(
-            business_days, groups, bounds, {symbol: Decimal("80") for symbol in symbols},
+            business_days, groups, bounds,
+            mark_prices,
             supplied_signal,
             datetime(day.year, day.month, day.day, tzinfo=timezone.utc),
         )

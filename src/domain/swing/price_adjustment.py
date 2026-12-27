@@ -134,9 +134,19 @@ def validate_research_adjustment_consistency(
     ):
         raise ValueError("invalid research adjustment series")
     previous_ratio: Fraction | None = None
+    pending_factor = Fraction(1)
     for bar in bars:
         if bar.close is None:
-            continue
+            raw_values = (bar.open, bar.high, bar.low)
+            adj_values = (bar.adj_open, bar.adj_high, bar.adj_low)
+            if all(value is None for value in (*raw_values, *adj_values, bar.close, bar.adj_close)):
+                factor = bar.adj_factor
+                if factor is not None:
+                    if not isinstance(factor, Decimal) or not factor.is_finite() or factor <= 0:
+                        raise ValueError("research adjustment data is incomplete or invalid")
+                    pending_factor *= Fraction(factor)
+                continue
+            raise ValueError("research adjustment data is incomplete or invalid")
         factor = bar.adj_factor
         if not isinstance(factor, Decimal) or not factor.is_finite() or factor <= 0:
             raise ValueError("research adjustment data is incomplete or invalid")
@@ -154,6 +164,7 @@ def validate_research_adjustment_consistency(
             ratios.append(Fraction(adjusted) / Fraction(raw))
         if any(ratio != ratios[0] for ratio in ratios[1:]):
             raise ValueError("research adjusted prices use inconsistent daily ratios")
-        if previous_ratio is not None and previous_ratio != ratios[0] * Fraction(factor):
+        if previous_ratio is not None and previous_ratio != ratios[0] * Fraction(factor) * pending_factor:
             raise ValueError("research adjusted prices use inconsistent dates")
-        previous_ratio = ratios[0]
+        previous_ratio = ratios[0] * Fraction(factor) * pending_factor
+        pending_factor = Fraction(1)

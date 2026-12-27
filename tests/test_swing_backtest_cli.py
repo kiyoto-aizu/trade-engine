@@ -32,3 +32,13 @@ def test_synthetic_cli_executes_at_least_one_trade(capsys):
     assert main(["--synthetic", "--days", "140", "--symbols", "1"]) == 0
     output = json.loads(capsys.readouterr().out)
     assert output["trade_count"] > 0
+
+
+@pytest.mark.parametrize("extra", [
+    (),
+    ("--symbols", "2"),
+    ("--symbols", "1", "--days", "130", "--no-allow-d1-take-profit"),
+    ("--symbols", "1", "--days", "130", "--no-allow-d10-morning-take-profit"),
+])
+def test_synthetic_cli_default_and_sensitivity_paths(extra):
+    assert main(["--synthetic", *extra]) == 0

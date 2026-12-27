@@ -169,3 +169,19 @@ def test_research_adjustment_ignores_no_close_halt_day():
 def test_research_adjustment_ignores_no_close_but_keeps_corporate_factor():
     bar = make_bar(STOCK, DAYS[0], None, adj_factor="0.5")
     validate_research_adjustment_consistency(STOCK, [bar], DAYS[:1])
+
+
+def test_research_adjustment_accumulates_factor_across_missing_close():
+    bars = make_bars(STOCK, DAYS[:3], ["200", None, "50"])
+    bars[0] = replace(bars[0], adj_open=D("100"), adj_high=D("100"),
+                      adj_low=D("100"), adj_close=D("100"))
+    bars[1] = replace(bars[1], adj_factor=D("0.5"))
+    bars[2] = replace(bars[2], adj_open=D("50"), adj_high=D("50"),
+                      adj_low=D("50"), adj_close=D("50"), adj_factor=D("1"))
+    validate_research_adjustment_consistency(STOCK, bars, DAYS[:3])
+
+
+def test_research_adjustment_rejects_partial_missing_ohlc():
+    bar = replace(make_bar(STOCK, DAYS[0], "100"), close=None)
+    with pytest.raises(ValueError, match="incomplete"):
+        validate_research_adjustment_consistency(STOCK, [bar], DAYS[:1])
