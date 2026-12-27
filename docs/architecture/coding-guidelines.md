@@ -4,7 +4,6 @@
 
 このドキュメントは、trade-engine でコードを書く／レビューする際に従うべきルールをまとめたものです。
 AIにコードを書かせる・レビューさせる際は、このファイルをコンテキストとして読み込ませてください。
-（旧実装のレビュー記録は [review-legacy-code.md](../reviews/review-legacy-code.md) を参照してください）
 
 ---
 
@@ -14,13 +13,11 @@ AIにコードを書かせる・レビューさせる際は、このファイル
 trade-engine/
 ├── src/
 │   ├── api/                        # request_handler.py: infrastructure専用HTTP共通処理
-│   ├── application/                # usecase・分析/配分機能
-│   │   ├── price_band_filtering_usecase.py # 価格帯別フィルタ実行制御
-│   │   └── midday_filtering_usecase.py # 昼のYahoo分足推定フィルタ(450/900円帯)
+│   ├── application/                # usecase・分析機能
 │   ├── config/                     # config.py, task_schedule.py
 │   ├── domain/                     # enums, models, rules, ATR/市場分析, minute_turnover_estimation(分足の売買代金推定)
 │   │   └── swing/                  # F2スイング戦略の判定ロジック（ADR-0009。標準ライブラリのみ・I/Oなし）
-│   ├── entrypoints/                # 現行CLI群（下記参照）
+│   ├── entrypoints/                # CLI起動処理
 │   ├── executor/
 │   ├── filter_dynamic/
 │   ├── infrastructure/
@@ -29,8 +26,8 @@ trade-engine/
 │   │   ├── market_data/   # cached_volume_client.py: 出来高平均キャッシュ
 │   │   ├── notification/  ├── paper/  └── persistence/
 │   ├── sample/
-│   ├── screening/
-│   └── trading/
+│   ├── screening/                  # 既存モジュール
+│   └── trading/                    # 既存モジュール
 ├── tests/                          # 現状は各test_*.pyを直下に配置
 ├── docs/
 └── scripts/
@@ -38,19 +35,7 @@ trade-engine/
 
 `main.py`はリポジトリ直下にも`src/`直下にも存在しない。`tests/`も現状は平置きで、`tests/domain/`等のサブディレクトリはない。
 
-### 現行entrypoints一覧
-
-```text
-run_adx_analysis.py               run_atr_ratio_analysis.py
-run_daily_task_check.py           run_daily_task_plan.py
-run_filtering.py                  run_filtering_override.py
-run_midday_filtering.py           
-run_market_regime.py              run_market_volatility_analysis.py
-run_minute_backfill.py
-run_screening.py
-run_trading.py                    run_vix_analysis.py
-update_daily_bar_cache.py
-```
+`src/entrypoints/`には複数世代のCLIが残っています。ディレクトリ内のファイルや過去のタスク定義だけから、現行の運用対象を判断しないでください。現行設計の入口は[`docs/README.md`](../README.md)とF2の[詳細設計20](../detail_design/20-swing-f2-strategy-design.md)を参照してください。
 
 ### 1.1 各層の責務と依存方向
 - **依存の向きは一方向**：`src.entrypoints → src.application → src.domain` / `src.application → src.infrastructure` / `src.infrastructure → src.domain`（型と純粋関数のみ。下記）。
@@ -93,7 +78,7 @@ class EvaluateSymbolUseCase:
 - ファイル名と `import` 時のモジュール名は必ず一致させる。
 - 責務が「取得」なら `get_xxx.py`、「送信・実行」なら `send_xxx.py` / `place_xxx.py`、「判定」なら `decide_xxx.py` のように動詞プレフィックスで統一する。
 - 中身から役割が読み取れない汎用的な名前（`component`, `executor`, `filter_dynamic` など）は避け、扱う対象・レイヤーが分かる名前にする。
-- `entrypoints/` 以下は「起動トリガー」を表す名前にする。例: `run_trading.py`, `run_screening.py`。
+- `entrypoints/` 以下は「起動トリガー」を表す名前にする。例: `run_<feature>.py`。
 
 ### 2.2 クラス
 - 1クラス1責務。役割を表す接尾辞で統一する。
@@ -137,15 +122,9 @@ class EvaluateSymbolUseCase:
 - 「いつ・どの銘柄を・いくらで・何を根拠に」発注したかを、判定に使った数値とともにログに残す。
 - 標準出力だけに頼らず、ログファイル／監査ログに記録する。
 
-### 3.5 既知の乖離（このタスクでは解消しない）
+### 3.5 旧実装との境界
 
-以下は現行コードで確認した規約との乖離であり、この規約更新ではコードを変更しない。
-
-| 現状 | 規約上の望ましい形 |
-|---|---|
-| `TradingUseCase._load_order_history()` / `_save_order_history()`が`ORDER_HISTORY_FILE`をUseCase内で直接読み書きする | 注文履歴の永続化をinfrastructureのRepositoryへ移す |
-| `src/application/trading_usecase.py`は2,069行、`TradingUseCase.run()`は717行 | UseCaseを責務単位に分割し、ループ制御・判断・通知を分離する |
-| `src/application/backtest_usecase.py`は1,320行 | シミュレーション処理を責務単位に分割する |
+旧デイトレード方式のモジュールはソースに残っていますが、F2の設計・実装では依存しません。F2の分離条件は[ADR-0009](../adr/0009-swing-strategy-separate-engine.md)と[詳細設計20](../detail_design/20-swing-f2-strategy-design.md)を参照してください。
 
 ### 3.6 テスト配置の現状と将来方針
 
@@ -211,12 +190,9 @@ class EvaluateSymbolUseCase:
 - サービス起動とバッチ実行で初期化プロセスが異なる場合
 - Webhook など、外部トリガーが専用起動フローを必要とする場合
 
-### 過去の例外
+### 5.4 旧実装との境界
 
-旧バックテストのCLIは Issue #82 で廃止しました。
-
-- 解消（2026-10-04）: `run_filtering.py`の板/出来高キャッシュをinfrastructureへ、価格帯別フィルタ実行制御を`PriceBandFilteringUseCase`へ移設した。`run_filtering_override.py`のentrypoint間importも解消し、両entrypointは`BoardRepository`・共通ロギング・`notify_daily`を直接利用する。
-- 更新（2026-10-06）: 通常・価格帯別の対象収集と逐次評価は`PriceBandFilteringUseCase`、並列板取得・同一銘柄の要求統合・登録解除待ちは`RegistrationAwareBoardCache`が担当する。判定条件は変更しない。
+旧方式のCLIや実行スケジュールは、現行設計の例として扱いません。F2の層構成と依存境界は[ADR-0009](../adr/0009-swing-strategy-separate-engine.md)を参照してください。
 
 `tests/`は現状平置きである。`tests/domain/`等への分割は将来の方針として検討する。
 
@@ -239,6 +215,4 @@ class EvaluateSymbolUseCase:
 - 第3版（2026-10-04）: 構成図を実ディレクトリ・entrypointsに更新し、存在しない`main.py`等を除去。
 - 第3版（2026-10-04）: `src/api`の位置づけ、entrypoint例外表、既知の責務・永続化乖離を追加。
 - 第3版（2026-10-04）: テスト配置・coverageの現状値と将来方針を追記。
-- 第3版（2026-10-04追記）: entrypoint例外の移設方針・期限を確定し、ADR-0007 Phase 5/6と整合。
-- 第3版（2026-10-09追記）: 昼フィルタ(`run_midday_filtering.py` → `application/midday_filtering_usecase.py` → `domain/minute_turnover_estimation.py`)を追加。診断スクリプトと共有する推定ロジックはdomainへ移設し、Yahoo取得失敗の区別は`infrastructure/market_data/get_intraday_bars.py`の`fetch_yahoo_intraday_bars`が担う。
 - 第3版（2026-12-14追記）: 構成図に`domain/swing`（F2スイング、ADR-0009）を追加。1.1節に、infrastructureがdomainの型と純粋関数を使ってよいこと（判定の規則はdomainにだけ置く）と、swingパッケージの依存の境界を明記（Issue #76 PR-1）。

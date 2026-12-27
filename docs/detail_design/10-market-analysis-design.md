@@ -1,9 +1,7 @@
 # 詳細設計書 10 市場分析・MarketRegime
 
-> Issue #82 で旧バックテストCLIは廃止済みです。以下のバックテストに関する記述は旧方式の記録です。
-
 > 状態: 現行    最終更新: 2026-10-08
-> 起動: `run_adx_analysis.py`、`run_atr_ratio_analysis.py`、`run_vix_analysis.py`、`run_market_regime.py`、`run_market_volatility_analysis.py`    関連: [03 取引ループ](./03-trading-loop-design.md)、[05 バックテスト](./05-backtest-design.md)、[設定項目](../reference/config-reference.md)
+> 起動: `run_adx_analysis.py`、`run_atr_ratio_analysis.py`、`run_vix_analysis.py`、`run_market_regime.py`、`run_market_volatility_analysis.py`    関連: [設定項目](../reference/config-reference.md)
 
 ## 1. 概要
 
@@ -11,7 +9,7 @@
 
 `MarketRegimeUseCase`は別途、日経225・VIX・ADXを用いてNORMAL/CAUTION/DANGERを判定します。
 
-分析CLIの出力を売買判断に自動反映する機能ではなく、取引ループとバックテストの利用経路は4章に記載します。
+これらは市場指標の確認用です。出力を特定の戦略判断や注文へ自動反映する仕様は定義しません。
 
 ## 2. 実行方式
 
@@ -41,7 +39,7 @@
 
 ## 4. 処理フロー
 
-4つのレポート生成処理と、取引・バックテスト向けのMarketRegime判定は別経路です。分析レポートを生成するだけではMarketRegimeや注文判断は更新されません。
+レポート生成処理とMarketRegime評価は別経路です。分析レポートを生成するだけでは判定状態や注文は更新されません。
 
 ```mermaid
 flowchart TD
@@ -67,7 +65,7 @@ flowchart TD
     Danger --> Print
 ```
 
-取引起動時の`run_trading.py`は`TradingUseCase.prepare_market_regime()`からMarketRegime評価を取得し、結果を同一実行中で再利用します。日経225日足は日本市場、VIX日足は米国株式市場の前営業日と最新日が一致することを確認し、不一致なら各最大3回取得を試みます。一致しなければ古い日足を使わず、判定不能としてDANGERにします。履歴リプレイではシミュレーション日を基準に両市場の前営業日を検証します。評価結果(緩和前レジーム・使用した日足の日付と終値・閾値を含む)は検証用に`data/state/market_regime_daily.sqlite3`へ日次で1行保存します(詳細は[03](./03-trading-loop-design.md))。バックテスト時系列比較も、各対象日の米国市場前営業日付のVIXがない場合はDANGERとし、古いVIXを持ち越しません。詳細は[03](./03-trading-loop-design.md)・[05](./05-backtest-design.md)を参照してください。
+日次`MarketRegimeUseCase`は、日本市場と米国市場それぞれの前営業日付に対応する指数日足を確認します。必要な確定データが揃わない場合は古い値を持ち越さず、判定不能として安全側の結果を返します。MarketRegimeの利用可否や戦略との接続は、各戦略の詳細設計を正とします。
 
 ## 5. 判断ルール・仕様
 
@@ -90,7 +88,7 @@ MarketRegimeの判定条件は次の通りです。まず実現ボラとVIXの�
 | 日経225 ADX（既定27） | 閾値未満または算出不可なら変更なし | 閾値以上なら1段階緩和 | DANGER→CAUTION、CAUTION→NORMAL |
 | 入力取得・計算 | — | — | 空データ・必要履歴不足・例外時は`data_available=false`、安全側のDANGER。理由を`failure_reason`に格納 |
 
-日次`MarketRegimeUseCase`は、日本市場の前営業日付の日経225と、米国株式市場の前営業日付のVIXをそれぞれ確認します。バックテスト時系列計算も対象日の前にある米国市場の直近営業日付のVIXだけを使い、その日付の値がなければ古い値を持ち越さずDANGERにします。`run_backtest.py --compare-market-regime`の指数系列生成は`MARKET_REGIME_THRESHOLDS`と窓設定を使いますが、ADX閾値は`calculate_market_regime_series()`の既定値27.0を使い、`MARKET_REGIME_ADX_TREND_THRESHOLD`は渡しません。通常の取引起動は環境設定値を`MarketRegimeUseCase`へ渡します。
+日次`MarketRegimeUseCase`は、日本市場の前営業日付の日経225と、米国市場の前営業日付のVIXを個別に確認します。必要なデータが欠けている場合は古い値で補わず、判定不能として安全側の状態を返します。
 
 ## 6. レイヤー別の構成
 
@@ -109,8 +107,6 @@ MarketRegimeの判定条件は次の通りです。まず実現ボラとVIXの�
 | `src/infrastructure/market_data/yahoo_index_client.py` | infrastructure | 指数日足の取得、未確定日の除外 |
 | `src/infrastructure/market_data/yahoo_finance_client.py` | infrastructure | 個別銘柄日足取得 |
 | `src/config/config.py` | config | MarketRegime閾値・窓・取得範囲 |
-| `src/application/trading_usecase.py` | application | 取引開始前に評価して取引ループで利用 |
-| `src/application/backtest_usecase.py` | application | 日付別MarketRegimeによるバックテスト調整 |
 
 ## 7. 異常系・失敗時の動き
 
