@@ -159,3 +159,8 @@ def test_research_adjustment_rejects_mixed_intraday_basis_and_missing_values():
         validate_research_adjustment_consistency(STOCK, [replace(bar, adj_open=None)], DAYS[:1])
     with pytest.raises(ValueError, match="series"):
         validate_research_adjustment_consistency(STOCK, [bar], DAYS[:2])
+
+
+def test_research_adjustment_ignores_no_close_halt_day():
+    bar = make_bar(STOCK, DAYS[0], None, adj_factor=None)
+    validate_research_adjustment_consistency(STOCK, [bar], DAYS[:1])

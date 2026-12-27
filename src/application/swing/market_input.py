@@ -204,7 +204,15 @@ class SwingBacktestCanonicalLoader:
             )
             inputs.append(result)
             if result.signal_input is None:
-                return BacktestPeriodResult((), (), False, False)
+                for record in result.generations:
+                    identity = (
+                        record.dataset, record.schema_version, record.start, record.end,
+                        tuple((ref.date, ref.generation_id) for ref in record.generations),
+                    )
+                    if identity not in seen_generations:
+                        seen_generations.add(identity)
+                        generations.append(record)
+                return BacktestPeriodResult(tuple(inputs), tuple(generations), False, False)
             for record in result.generations:
                 identity = (
                     record.dataset, record.schema_version, record.start, record.end,

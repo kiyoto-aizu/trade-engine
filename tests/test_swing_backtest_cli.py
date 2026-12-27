@@ -26,3 +26,9 @@ def test_cli_writes_only_aggregate_synthetic_output(capsys, tmp_path):
     assert summary["days"] == 121
     assert "synthetic-" not in output.read_text(encoding="utf-8")
     assert "trade_count" in capsys.readouterr().out
+
+
+def test_synthetic_cli_executes_at_least_one_trade(capsys):
+    assert main(["--synthetic", "--days", "121", "--symbols", "1"]) == 0
+    output = json.loads(capsys.readouterr().out)
+    assert output["trade_count"] > 0

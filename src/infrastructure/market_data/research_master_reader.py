@@ -26,12 +26,19 @@ class ResearchMasterFile:
 class ResearchMasterTimeline:
     """Consume only as-of rows; results are provisional until the context exits successfully."""
 
-    def __init__(self, sources: Sequence[ResearchMasterFile], *, through: date | None = None) -> None:
+    def __init__(
+        self, sources: Sequence[ResearchMasterFile], *,
+        through: date | None = None, starts_at: date | None = None,
+    ) -> None:
         self._sources = tuple(sources)
         if not self._sources:
             raise ValueError("research master manifest is empty")
         if through is not None and type(through) is not date:
             raise ValueError("invalid research master date range")
+        if starts_at is not None and type(starts_at) is not date:
+            raise ValueError("invalid research master date range")
+        self._through = through
+        self._starts_at = starts_at
         months = []
         paths = set()
         for item in self._sources:
@@ -55,6 +62,10 @@ class ResearchMasterTimeline:
             months.append(year * 12 + month - 1)
         if any(right != left + 1 for left, right in zip(months, months[1:])):
             raise ValueError("research master months must be consecutive and ordered")
+        if through is not None and months[-1] != through.year * 12 + through.month - 1:
+            raise ValueError("research master manifest does not cover through its date range")
+        if starts_at is not None and months[0] > starts_at.year * 12 + starts_at.month - 1:
+            raise ValueError("research master manifest does not cover from the first signal month")
         self._months = tuple(months)
         self._iterator: Generator[MasterRow, None, None] | None = None
         self._next: MasterRow | None = None
@@ -108,6 +119,8 @@ class ResearchMasterTimeline:
     def as_of(self, day: date) -> tuple[MasterRow, ...]:
         if self._iterator is None or self._failed or type(day) is not date:
             raise ValueError("research master timeline is not open")
+        if self._through is not None and day > self._through:
+            raise ValueError("research master request exceeds its date range")
         if self._last_request is not None and day < self._last_request:
             raise ValueError("research master requests must be ordered")
         if not self._started:

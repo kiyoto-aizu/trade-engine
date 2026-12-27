@@ -198,6 +198,13 @@ class SwingBacktestUseCase:
         self, *, days: Sequence[ReplayDay], business_days: Sequence[date],
         calendar: BusinessCalendarPort, market_input: PaperPhaseInputProvider,
         initial_cash: Decimal, limits: PaperRiskLimits, fee_rate: Decimal,
+        research_entry_queue: bool = False,
+        research_exit_fill: bool = False,
+        research_signal: bool = False,
+        research_source_path: Path | None = None,
+        research_source_sha256: str | None = None,
+        research_incremental: bool = False,
+        research_master_sources: Sequence[ResearchMasterFile] | None = None,
     ) -> FillSensitivity:
         """Re-run the entire account for each assumption; alternative is not a lower bound."""
         replay = deepcopy(tuple(days))
@@ -221,6 +228,13 @@ class SwingBacktestUseCase:
             days=replay, business_days=market_days, calendar=FrozenCalendar(),
             market_input=lambda phase, day: snapshots[(phase, day)],
             initial_cash=initial_cash, limits=limits, fee_rate=fee_rate,
+            research_entry_queue=research_entry_queue,
+            research_exit_fill=research_exit_fill,
+            research_signal=research_signal,
+            research_source_path=research_source_path,
+            research_source_sha256=research_source_sha256,
+            research_incremental=research_incremental,
+            research_master_sources=research_master_sources,
         )
         return FillSensitivity(
             self.execute(**inputs),
@@ -417,6 +431,7 @@ class SwingBacktestUseCase:
             accumulator = ResearchSignalAccumulator(source_days)
             master_timeline = None if master_sources is None else ResearchMasterTimeline(
                 master_sources, through=max(day for day in replay_dates if replay_by_day[day].evaluate_signal),
+                starts_at=min(day for day in replay_dates if replay_by_day[day].evaluate_signal),
             )
 
             def process_research_day(day: date, bars: tuple[DailyBar, ...]) -> None:
@@ -659,9 +674,10 @@ class SwingBacktestUseCase:
                 raise ValueError("research exit lacks its original entry price")
             expected_quantity = Fraction(original.intent.quantity)
             for item in history[1:]:
-                if item.adj_factor is None:
-                    raise ValueError("research exit lacks an adjustment factor")
-                expected_quantity /= Fraction(item.adj_factor)
+                if item.close is not None and item.adj_close is not None:
+                    if item.adj_factor is None:
+                        raise ValueError("research exit lacks an adjustment factor")
+                    expected_quantity /= Fraction(item.adj_factor)
             if expected_quantity != position.quantity:
                 raise ValueError("research exit quantity disagrees with corporate actions")
             entry_adjusted = history[0].adj_open

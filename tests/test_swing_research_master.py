@@ -91,6 +91,17 @@ def test_timeline_rejects_changes_after_read(tmp_path, monkeypatch):
             timeline.as_of(date(2030, 1, 3))
 
 
+def test_timeline_rejects_incomplete_front_and_end_coverage(tmp_path):
+    jan = master_file(tmp_path, "203001", [("2030-01-03", "X0010", "A", "B", "C")])
+    with pytest.raises(ValueError, match="through"):
+        ResearchMasterTimeline((jan,), through=date(2030, 6, 1))
+    mar = master_file(tmp_path, "203003", [("2030-03-03", "X0010", "A", "B", "C")])
+    with pytest.raises(ValueError, match="first signal"):
+        ResearchMasterTimeline(
+            (mar,), through=date(2030, 3, 1), starts_at=date(2030, 2, 1),
+        )
+
+
 def test_caught_source_failure_cannot_create_verified_evidence(tmp_path):
     source = master_file(tmp_path, "203001", [
         ("2030-01-03", "X0010", "A", "B", "C"),

@@ -17,7 +17,9 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.application.swing.backtest_usecase import ReplayDay, SwingBacktestUseCase
 from src.application.swing.paper_session_models import PaperPhaseInput, PaperRiskLimits
-from src.domain.swing.models import DailyBar, Phase
+from src.domain.swing.models import (
+    DailyBar, ListedPeriod, MasterRow, Phase, SignalInput, SignalMode,
+)
 from src.domain.swing.tick_size import TickGroup
 
 
@@ -69,17 +71,45 @@ def run_synthetic(
     groups = {symbol: TickGroup.STANDARD for symbol in symbols}
     bounds = {symbol: (Decimal("80"), Decimal("130")) for symbol in symbols}
     replay = []
+    signal_day = business_days[119]
+    signal_start = 0
+    signal_history = []
+    for history_day in business_days[signal_start:120]:
+        close = Decimal("80") if history_day == signal_day else Decimal("100")
+        signal_history.append(DailyBar(
+            code=symbols[0], date=history_day, open=close, high=close,
+            low=close, close=close, turnover_value=Decimal("100000000"),
+            adj_factor=Decimal("1"), adj_open=close, adj_high=close,
+            adj_low=close, adj_close=close,
+        ))
+    signal_input = SignalInput(
+        mode=SignalMode.PRODUCTION,
+        signal_date=signal_day,
+        business_days=tuple(business_days[:120]),
+        bars_by_code={symbols[0]: tuple(signal_history)},
+        master_rows=(MasterRow(
+            symbols[0], signal_day, "TOPIX Small 1", "0111", "011",
+        ),),
+        listed_periods=(ListedPeriod(symbols[0], business_days[0], None),),
+    )
     for day in business_days[:days_count]:
+        close = Decimal("80") if day == signal_day else (
+            Decimal("85") if business_days.index(day) > 119 else Decimal("100")
+        )
         bars = {
             symbol: DailyBar(
-                code=symbol, date=day, open=Decimal("100"), high=Decimal("100"),
-                low=Decimal("100"), close=Decimal("100"), turnover_value=Decimal("100000000"),
-                adj_factor=Decimal("1"), adj_open=Decimal("100"), adj_high=Decimal("100"),
-                adj_low=Decimal("100"), adj_close=Decimal("100"),
+                code=symbol, date=day, open=close, high=close,
+                low=close, close=close, turnover_value=Decimal("100000000"),
+                adj_factor=Decimal("1"), adj_open=close, adj_high=close,
+                adj_low=close, adj_close=close,
             )
             for symbol in symbols
         }
-        replay.append(ReplayDay(day, bars, groups, bounds, False, None))
+        replay.append(ReplayDay(
+            day, bars, groups, bounds,
+            day == signal_day,
+            signal_input if day == signal_day else None,
+        ))
 
     def market_input(phase: Phase, day: date) -> PaperPhaseInput:
         return PaperPhaseInput(
