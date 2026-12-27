@@ -1,45 +1,19 @@
 # 実行スケジュール
 
-> 以下は旧デイトレード方式の予定の記録です。Issue #82 で予定通知・実行確認を含む旧方式の定期タスクを停止し、日次・週次・月次分析の起動スクリプトを廃止しました。予定表には廃止済みの処理が残っているため、通知タスクを再有効化しないでください。予定表の整理・F2 での利用は PR-C で判断します。J-Quants の定期取込は対象外です。
+このページは、現在のJ-Quants取込とF2の設計上の実行形態を案内します。旧デイトレード方式のスケジュール表や登録手順は掲載しません。
 
-正は [`src/config/task_schedule.py`](../../src/config/task_schedule.py) です。このファイルはその写しであり、OSのタスクスケジューラへの登録とは別です。実際の登録・起動は [`scripts/tasks/`](../../scripts/tasks/) のスクリプトで行います。
+## J-Quants取込
 
-## 平日（取引日）
+J-Quantsの取込オーケストレーションは、既存の`trade-engine-jquants`タスクと[詳細設計18](../detail_design/18-jquants-ops-orchestration.md)を参照してください。取得対象、再試行、運用状態、通知の正は詳細設計18です。
 
-| 時刻 | 機能 | 起動スクリプト | 通知先 |
-|---|---|---|---|
-| 09:30 | フィルタリング | `scripts/tasks/run_filtering.ps1` | `daily` |
-| 09:35-15:30 | 取引 | `scripts/tasks/run_trading.ps1` | `daily`、`critical` |
-| 既定12:00（`MIDDAY_FILTERING_START_TIME`） | フィルタリング(昼) | `scripts/tasks/run_midday_filtering.ps1` | `daily` |
-| 15:35 | スクリーニング | `scripts/tasks/run_screening.ps1` | `daily` |
-| 既定16:30（設定変更可） | 日次分析・答え合わせ | `scripts/tasks/run_daily_analysis.ps1` | `analysis`、失敗時`critical` |
+この文書整理では、OSタスク、タスク設定、取得処理を変更していません。ホスト上の実際の登録状態は、この資料だけでは保証しません。
 
-## 土曜
+## F2
 
-| 時刻 | 機能 | 起動スクリプト | 通知先 |
-|---|---|---|---|
-| 07:30 | 分足バックフィル | `scripts/tasks/run_minute_backfill.ps1` | `analysis` |
-| 08:00 | バックテスト（廃止済み） | なし | - |
-| 09:00 | 上場銘柄マスタ更新 | `scripts/tasks/run_update_listed_securities_master.ps1` | `daily` |
-| 10:00 | 週次分析 | `scripts/tasks/run_weekly_analysis.ps1` | `analysis` |
+F2の実行フェーズと設計上の起動形態は[詳細設計20 §2](../detail_design/20-swing-f2-strategy-design.md)に記載しています。バックテストは手動実行を想定し、ペーパー・本番のスケジュールを有効化する判断は別途必要です。設計資料やバックテスト結果のみを根拠に、スケジュール登録や運用を開始しないでください。
 
-## 月末最終取引日
+## 旧スケジュール定義
 
-| 時刻 | 機能 | 起動スクリプト | 通知先 |
-|---|---|---|---|
-| 17:00 | 月次総合分析 | `scripts/tasks/run_monthly_analysis.ps1` | `analysis` |
+`src/config/task_schedule.py`や旧タスク登録スクリプトがソースに残っていても、それらを現行の運用予定として扱わないでください。再有効化や変更は、このドキュメント整理の範囲外です。
 
-土曜の定期処理は次の順に実行されます。
-
-```mermaid
-flowchart LR
-    Backfill[07:30 分足バックフィル] --> Backtest[08:00 バックテスト]
-    Backtest --> Master[09:00 上場銘柄マスタ更新]
-    Master --> Weekly[10:00 週次分析]
-```
-
-`task_schedule.py`は日付ごとの予定を返すモジュールで、OSタスクスケジューラやcronの代わりにプロセスを起動するものではありません。平日のフィルタリング・昼フィルタリング・取引・スクリーニング・日次分析と、土曜の分足バックフィル・バックテスト・銘柄マスタ更新・週次分析を予定として列挙し、月末最終取引日の月次分析も返します。
-
-旧ヒストリカル再生検証CLIは Issue #82 で廃止しました。過去の検証結果は変更しません。
-
-予定通知と実行確認通知はそれぞれ`run_daily_task_plan.py`と`run_daily_task_check.py`がSlackへ送ります（運用資料記載の予定は毎朝07:00、実行確認は18:00）。これらは`TASKS`の業務処理一覧とは別のOSタスクです。
+2026-12-19（Issue #82）に、旧デイトレード方式の定期タスク12本を無効化しました。対象は、取引、銘柄選定、フィルタ、昼間フィルタ、分足取得、バックテスト、日次・週次・月次分析、日次予定通知、日次実行確認、銘柄マスタ更新です。再登録・再有効化しないでください。停止前の状態はタグ `legacy-daytrade-final` で参照できます。旧方式の停止状況や削除範囲は、Issue #82 を正とします。
