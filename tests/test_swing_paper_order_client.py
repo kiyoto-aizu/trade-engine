@@ -15,6 +15,7 @@ from src.domain.swing.tick_size import TickGroup
 from src.infrastructure.paper.swing_paper_order_client import (
     PaperBrokerState, PaperPosition, PaperStage, SwingPaperOrderClient,
 )
+from src.infrastructure.paper.swing_paper_models import PaperOrder
 from tests.swing_builders import SyntheticBusinessCalendar, code, make_bar, make_business_days
 from tests.test_swing_session_usecase import Steps
 
@@ -72,6 +73,19 @@ def test_rejects_insufficient_funds_or_shares_and_missing_bars_are_atomic():
     with pytest.raises(ValueError, match="bar"):
         broker.simulate(stage=PaperStage.OPEN, day=DAYS[0], bars={}, business_days=DAYS, tick_groups=GROUPS)
     assert broker.snapshot() == original
+
+
+def test_normal_paper_broker_rejects_research_exit_order_and_state():
+    broker = client(PaperBrokerState(
+        Decimal("0"), positions=(PaperPosition(SYMBOL, 100, DAYS[0], Decimal("100"), Decimal("103")),),
+    ))
+    simulated = intent("research", Side.SELL, OrderType.REPLAY_RESEARCH_EXIT, "103.01")
+    with pytest.raises(ValueError, match="requires replay policy"):
+        broker.send(simulated)
+    assert not broker.snapshot().orders
+    with pytest.raises(ValueError, match="invalid paper state"):
+        client(replace(broker.snapshot(), orders=(PaperOrder("paper-00000001", simulated),),
+                       next_order_number=2))
 
 
 def test_reverse_split_expires_order_and_credits_fraction_only_at_close():

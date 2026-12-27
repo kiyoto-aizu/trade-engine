@@ -13,7 +13,7 @@ from src.application.swing.paper_session_models import (
 )
 from src.domain.swing.journal_replay import IntentSnapshot
 from src.domain.swing.models import Phase, ReasonCode
-from src.domain.swing.order_models import OrderStatus, Side
+from src.domain.swing.order_models import OrderStatus, OrderType, Side
 from src.domain.swing.order_reject_reasons import RejectCategory
 from src.domain.swing.safety import (
     OrderSafetyContext, OrderSafetyInput, ReservedSell, SafetyDecision, StopState,
@@ -67,17 +67,23 @@ class PaperGuardHost(Protocol):
 
 
 class PaperGuard:
-    def __init__(self, steps: PaperGuardHost, market: PaperPhaseInput) -> None:
+    def __init__(
+        self, steps: PaperGuardHost, market: PaperPhaseInput, *, allow_replay_exit: bool = False,
+    ) -> None:
         self._steps = steps
         self._market = market
         self._checks = 0
+        self._allow_replay_exit = allow_replay_exit
 
     def check(self, intent: IntentSnapshot) -> ReasonCode | None:
         self._checks += 1
         reason = stop_reason(self._steps.stop_state(), intent.symbol, submit_operation(intent.side))
         if reason is not None:
             return reason
-        decision = check_paper_order(intent, self._steps.snapshot(), self._market, self._steps.limits)
+        decision = check_paper_order(
+            intent, self._steps.snapshot(), self._market, self._steps.limits,
+            allow_replay_exit=self._allow_replay_exit,
+        )
         if decision.is_manual_required:
             self._steps.hold_symbols(frozenset({intent.symbol}))
         if decision.is_halt_new_entries:
@@ -118,6 +124,7 @@ def send_counts(counts: Sequence[PaperSendCount], day: date, symbol: str) -> tup
 
 def check_paper_order(
     intent: IntentSnapshot, state: PaperSessionState, market: PaperPhaseInput, limits: PaperRiskLimits,
+    *, allow_replay_exit: bool = False,
 ) -> SafetyDecision:
     details = intent.details
     if details is None:
@@ -145,6 +152,11 @@ def check_paper_order(
         intent.symbol, intent.side, details.order_type, intent.quantity, details.price,
         details.target_day, details.expires_on, group, bounds[0], bounds[1],
     )
+    if details.order_type is OrderType.REPLAY_RESEARCH_EXIT and allow_replay_exit:
+        if intent.side is not Side.SELL or not details.price.is_finite() or details.price <= 0:
+            return SafetyDecision(ReasonCode.LIMIT_VIOLATION)
+        # A simulated order has no exchange tick; retain position, reservation and send-count checks.
+        order = replace(order, order_type=OrderType.CLOSE_AFTERNOON, price=Decimal(0))
     context = OrderSafetyContext(
         target_day=details.target_day, held_quantities=state.ledger.positions,
         pending_buy_symbols=pending, bought_today=frozenset(item.symbol for item in buys),
