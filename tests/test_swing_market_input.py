@@ -247,7 +247,9 @@ def test_backtest_canonical_period_fails_closed_on_missing_window_or_data():
     )
     assert missing.accepted_for_real_data is False
     assert missing.complete is False
-    assert missing.inputs == ()
+    assert missing.inputs
+    assert missing.inputs[0].no_trade_reason is not None
+    assert missing.inputs[0].error_detail is not None
 
 
 def test_research_refuses_unverified_adjustment_basis():

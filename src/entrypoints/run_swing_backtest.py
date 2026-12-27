@@ -20,6 +20,7 @@ from src.application.swing.paper_session_models import PaperPhaseInput, PaperRis
 from src.domain.swing.models import (
     DailyBar, ListedPeriod, MasterRow, Phase, SignalInput, SignalMode,
 )
+from src.domain.swing.signal_rules import decide_candidates
 from src.domain.swing.tick_size import TickGroup
 
 
@@ -51,7 +52,7 @@ def run_synthetic(
     *, days_count: int, symbol_count: int, initial_cash: Decimal, fee_rate: Decimal,
     max_positions: int, allow_d1_take_profit: bool, allow_d10_morning_take_profit: bool,
 ) -> tuple[dict[str, object], float]:
-    if days_count < 120 or symbol_count < 1 or max_positions < 1:
+    if days_count < 130 or symbol_count < 1 or max_positions < 1:
         raise ValueError("invalid synthetic period, symbols or positions")
     if not initial_cash.is_finite() or initial_cash <= 0:
         raise ValueError("invalid initial cash")
@@ -67,7 +68,7 @@ def run_synthetic(
             days.append(current)
         current += timedelta(days=1)
     business_days = tuple(days)
-    symbols = tuple(f"synthetic-{number:03d}" for number in range(1, symbol_count + 1))
+    symbols = tuple(f"S{number:03d}0" for number in range(1, symbol_count + 1))
     groups = {symbol: TickGroup.STANDARD for symbol in symbols}
     bounds = {symbol: (Decimal("80"), Decimal("130")) for symbol in symbols}
     replay = []
@@ -92,15 +93,18 @@ def run_synthetic(
         ),),
         listed_periods=(ListedPeriod(symbols[0], business_days[0], None),),
     )
+    signal_decision = decide_candidates(signal_input)
     for day in business_days[:days_count]:
         close = Decimal("80") if day == signal_day else (
             Decimal("85") if business_days.index(day) > 119 else Decimal("100")
         )
+        open_price = Decimal("80") if day >= signal_day else Decimal("100")
+        high = Decimal("85") if day > signal_day else close
         bars = {
             symbol: DailyBar(
-                code=symbol, date=day, open=close, high=close,
-                low=close, close=close, turnover_value=Decimal("100000000"),
-                adj_factor=Decimal("1"), adj_open=close, adj_high=close,
+                code=symbol, date=day, open=open_price, high=high,
+                low=open_price, close=close, turnover_value=Decimal("100000000"),
+                adj_factor=Decimal("1"), adj_open=open_price, adj_high=high,
                 adj_low=close, adj_close=close,
             )
             for symbol in symbols
@@ -112,9 +116,15 @@ def run_synthetic(
         ))
 
     def market_input(phase: Phase, day: date) -> PaperPhaseInput:
+        next_signal_day = business_days[120] if len(business_days) > 120 else signal_day
+        supplied_signal = signal_decision if (
+            (phase is Phase.EVENING and day == signal_day)
+            or (phase is Phase.PRE_OPEN and day == next_signal_day)
+        ) else None
         return PaperPhaseInput(
-            business_days, groups, bounds, {symbol: Decimal("100") for symbol in symbols},
-            None, datetime(day.year, day.month, day.day, tzinfo=timezone.utc),
+            business_days, groups, bounds, {symbol: Decimal("80") for symbol in symbols},
+            supplied_signal,
+            datetime(day.year, day.month, day.day, tzinfo=timezone.utc),
         )
 
     limits = PaperRiskLimits(
