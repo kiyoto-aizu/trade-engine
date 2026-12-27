@@ -135,7 +135,7 @@ def validate_research_adjustment_consistency(
         raise ValueError("invalid research adjustment series")
     previous_ratio: Fraction | None = None
     for bar in bars:
-        if bar.close is None or bar.adj_close is None:
+        if bar.close is None:
             continue
         factor = bar.adj_factor
         if not isinstance(factor, Decimal) or not factor.is_finite() or factor <= 0:

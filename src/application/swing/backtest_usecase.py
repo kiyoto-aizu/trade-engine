@@ -191,6 +191,21 @@ def _completed_trades(state: PaperBrokerState) -> tuple[CompletedTrade, ...]:
     return tuple(results)
 
 
+def calculate_research_exit_quantity(original_quantity: int, history: Sequence[DailyBar]) -> Fraction:
+    """Apply valid corporate-action factors without requiring a close on halt days."""
+    if type(original_quantity) is not int or original_quantity <= 0:
+        raise ValueError("invalid research exit quantity")
+    expected_quantity = Fraction(original_quantity)
+    for item in history[1:]:
+        if item.adj_factor is not None:
+            if not isinstance(item.adj_factor, Decimal) or not item.adj_factor.is_finite() or item.adj_factor <= 0:
+                raise ValueError("research exit lacks a valid adjustment factor")
+            expected_quantity /= Fraction(item.adj_factor)
+        elif item.close is not None:
+            raise ValueError("research exit lacks an adjustment factor")
+    return expected_quantity
+
+
 class SwingBacktestUseCase:
     """Run the shared paper session and daily fill path in memory."""
 
@@ -672,12 +687,7 @@ class SwingBacktestUseCase:
             original_price = original.fill_price
             if original_price is None:
                 raise ValueError("research exit lacks its original entry price")
-            expected_quantity = Fraction(original.intent.quantity)
-            for item in history[1:]:
-                if item.close is not None and item.adj_close is not None:
-                    if item.adj_factor is None:
-                        raise ValueError("research exit lacks an adjustment factor")
-                    expected_quantity /= Fraction(item.adj_factor)
+            expected_quantity = calculate_research_exit_quantity(original.intent.quantity, history)
             if expected_quantity != position.quantity:
                 raise ValueError("research exit quantity disagrees with corporate actions")
             entry_adjusted = history[0].adj_open
@@ -736,7 +746,9 @@ class SwingBacktestUseCase:
                     if bar is None:
                         raise ValueError("research exit lacks price history")
                     if bar.adj_factor is None:
-                        raise ValueError("research exit lacks an adjustment factor")
+                        if bar.close is not None:
+                            raise ValueError("research exit lacks an adjustment factor")
+                        continue
                     if bar.adj_factor != 1:
                         group = item.tick_groups.get(position.symbol)
                         if group is None:

@@ -164,3 +164,8 @@ def test_research_adjustment_rejects_mixed_intraday_basis_and_missing_values():
 def test_research_adjustment_ignores_no_close_halt_day():
     bar = make_bar(STOCK, DAYS[0], None, adj_factor=None)
     validate_research_adjustment_consistency(STOCK, [bar], DAYS[:1])
+
+
+def test_research_adjustment_ignores_no_close_but_keeps_corporate_factor():
+    bar = make_bar(STOCK, DAYS[0], None, adj_factor="0.5")
+    validate_research_adjustment_consistency(STOCK, [bar], DAYS[:1])

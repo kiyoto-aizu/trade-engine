@@ -16,6 +16,7 @@ from src.application.swing.backtest_usecase import (
     FactorSwitch,
     ReplayDay,
     SwingBacktestUseCase,
+    calculate_research_exit_quantity,
     decompose_swing_backtest,
 )
 from src.application.swing.paper_session_models import PaperPhaseInput, PaperRiskLimits
@@ -402,6 +403,18 @@ def test_research_exit_applies_exact_split_through_shared_account(
     assert result.final_state.broker.cash == result.final_state.session.ledger.cash
     assert not result.final_state.broker.positions
     assert result.period_complete is False
+
+
+def test_research_exit_accepts_missing_close_without_adjustment_factor():
+    entry = make_bar(SYMBOL, DAYS[0], "100")
+    missing = make_bar(SYMBOL, DAYS[1], None, adj_factor=None)
+    assert calculate_research_exit_quantity(100, (entry, missing)) == Fraction(100)
+    split = replace(missing, adj_factor=Decimal("0.5"))
+    assert calculate_research_exit_quantity(100, (entry, split)) == Fraction(200)
+    with pytest.raises(ValueError, match="adjustment factor"):
+        calculate_research_exit_quantity(
+            100, (entry, replace(make_bar(SYMBOL, DAYS[1], "100"), adj_factor=None)),
+        )
 
 
 def test_research_exit_rejects_fractional_share_corporate_action():
