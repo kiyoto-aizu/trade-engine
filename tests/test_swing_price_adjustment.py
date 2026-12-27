@@ -172,12 +172,22 @@ def test_research_adjustment_ignores_no_close_but_keeps_corporate_factor():
 
 
 def test_research_adjustment_accumulates_factor_across_missing_close():
-    bars = make_bars(STOCK, DAYS[:3], ["200", None, "50"])
+    bars = make_bars(STOCK, DAYS[:4], ["200", None, "50", "50"])
     bars[0] = replace(bars[0], adj_open=D("100"), adj_high=D("100"),
                       adj_low=D("100"), adj_close=D("100"))
     bars[1] = replace(bars[1], adj_factor=D("0.5"))
     bars[2] = replace(bars[2], adj_open=D("50"), adj_high=D("50"),
                       adj_low=D("50"), adj_close=D("50"), adj_factor=D("1"))
+    bars[3] = replace(bars[3], adj_factor=D("1"))
+    validate_research_adjustment_consistency(STOCK, bars, DAYS[:4])
+
+
+def test_research_adjustment_accepts_split_then_later_normal_day():
+    bars = make_bars(STOCK, DAYS[:3], ["200", "100", "100"])
+    bars[0] = replace(bars[0], adj_open=D("100"), adj_high=D("100"),
+                      adj_low=D("100"), adj_close=D("100"))
+    bars[1] = replace(bars[1], adj_factor=D("0.5"))
+    bars[2] = replace(bars[2], adj_factor=D("1"))
     validate_research_adjustment_consistency(STOCK, bars, DAYS[:3])
 
 

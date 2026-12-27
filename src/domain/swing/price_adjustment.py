@@ -166,5 +166,5 @@ def validate_research_adjustment_consistency(
             raise ValueError("research adjusted prices use inconsistent daily ratios")
         if previous_ratio is not None and previous_ratio != ratios[0] * Fraction(factor) * pending_factor:
             raise ValueError("research adjusted prices use inconsistent dates")
-        previous_ratio = ratios[0] * Fraction(factor) * pending_factor
+        previous_ratio = ratios[0]
         pending_factor = Fraction(1)
