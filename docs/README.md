@@ -10,6 +10,7 @@
 | [`adr/`](./adr/) | 現行設計に関係する設計判断 |
 | [`tasks/`](./tasks/) | GitHub Issueで管理しない独立タスク記録 |
 | [`reviews/`](./reviews/) | J-Quants基盤などのレビュー・検証記録 |
+| [`prompts/`](./prompts/) | J-Quants等の現行資料に使う調査・実装プロンプトとrunbook |
 
 ## 現行の設計
 

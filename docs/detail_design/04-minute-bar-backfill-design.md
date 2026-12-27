@@ -21,7 +21,21 @@
 | データ源 | Yahoo Finance intraday chart API | J-QuantsのAPI・契約とは別経路 |
 | 分足モデル | `src/domain/models.py`の`MinuteBar` | 日時、OHLC、出来高を保持 |
 | Parquet保存先 | `data/minute_bars_parquet/symbol=<symbol>/date=<YYYY-MM-DD>/data.parquet` | 出力先は設定で変更可能 |
-| リポジトリ | `ParquetMinuteBarRepository` | 同一銘柄・時刻の既存行を保持し、新しい時刻の行を追加 |
+| リポジトリ | `ParquetMinuteBarRepository` | `append_bar()`は時刻単位で更新、`replace_bars()`はパーティション単位で置換 |
+
+`replace_bars()`は指定パーティション全体を置換するため、保存経路ごとの差分を`replace_bars()`の意味と混同しません。
+
+| 保存経路 | 同時刻の扱い | 保存範囲 |
+|---|---|---|
+| `MinuteBarBackfillUseCase` | 既存時刻を保持し、新規時刻だけを追加 | 対象銘柄・日付のパーティション全体を新しい集合で置換 |
+| `DailyMinuteBarSaveUseCase` / `save_daily_minute_bars` | Yahooの取得足で同時刻を置換し、取得できなかった既存時刻は保持 | 対象銘柄・日付 |
+| `IndexMinuteBarSaveUseCase` / `run_index_minute_backfill.py` | Yahooの取得足で同時刻を置換し、取得できなかった既存時刻は保持 | 指数専用の`data/index_minute_bars_parquet/` |
+| `MiddayFilteringUseCase` | 対象日の09:00〜09:30だけ既存足を除き、取得足で置換 | 対象銘柄・日付の範囲内 |
+| `append_bar()` | Yahoo由来の既存時刻は簡易ポーリングで上書きしない。同時刻を上書きする規則は呼出元に従う | 1件追加または置換 |
+
+指数専用の保存先を分けるのは、株価銘柄の分足パーティションと指数の分足パーティションを混在させず、DuckDB等の既存読取経路を壊さないためです。
+
+対象追加の入口は、`src/entrypoints/save_daily_minute_bars.py`と`src/entrypoints/run_index_minute_backfill.py`です。分足取得・保存は旧方式で停止済みであり、現在のJ-Quants日足入力とは別経路です。
 
 保存形式の詳細は[`data/minute_bars_parquet/用途_Parquet形式の分足データ.md`](../../data/minute_bars_parquet/用途_Parquet形式の分足データ.md)を参照してください。
 
