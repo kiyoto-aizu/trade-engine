@@ -10,6 +10,8 @@
 対象となる既存実装:
 
 - `src/entrypoints/run_minute_backfill.py`
+- `src/entrypoints/save_daily_minute_bars.py`
+- `src/entrypoints/run_index_minute_backfill.py`
 - `src/entrypoints/run_midday_minute_backfill_once.py`
 - `src/infrastructure/market_data/get_intraday_bars.py`
 - `src/infrastructure/persistence/parquet_minute_bar_repository.py`
@@ -31,7 +33,7 @@
 | `DailyMinuteBarSaveUseCase` / `save_daily_minute_bars` | Yahooの取得足で同時刻を置換し、取得できなかった既存時刻は保持 | 対象銘柄・日付 |
 | `IndexMinuteBarSaveUseCase` / `run_index_minute_backfill.py` | Yahooの取得足で同時刻を置換し、取得できなかった既存時刻は保持 | 指数専用の`data/index_minute_bars_parquet/` |
 | `MiddayFilteringUseCase` | 対象日の09:00〜09:30だけ既存足を除き、取得足で置換 | 対象銘柄・日付の範囲内 |
-| `append_bar()` | Yahoo由来の既存時刻は簡易ポーリングで上書きしない。同時刻を上書きする規則は呼出元に従う | 1件追加または置換 |
+| `append_bar()` | 同時刻は既存行を置換する。Yahoo由来の既存時刻は簡易ポーリングで上書きしない例外を持つ | 1件追加または置換 |
 
 指数専用の保存先を分けるのは、株価銘柄の分足パーティションと指数の分足パーティションを混在させず、DuckDB等の既存読取経路を壊さないためです。
 
